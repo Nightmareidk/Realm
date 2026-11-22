@@ -49,10 +49,40 @@ function lengthOf(st: Story) {
  */
 export default function Stories() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ start?: string; highlight?: string }>();
+  const params = useLocalSearchParams<{
+    start?: string;
+    highlight?: string;
+    /** "1": your own Stories from every day (the Archive on your profile). */
+    archive?: string;
+    /** The Story to start at (in the archive). */
+    story?: string;
+  }>();
   const feed = useStories();
-  // A highlight from a profile plays its own kept Stories instead of the feed.
+  // A highlight from a profile, or your archive, plays its own kept Stories instead of the feed.
+  const keptMode = Boolean(params.highlight || params.archive);
   const [kept, setKept] = useState<StoryRing[] | null>(null);
+  useEffect(() => {
+    if (!params.archive) return;
+    api<{ items: Story[] }>("/stories/archive")
+      .then((d) => {
+        // Oldest first, the way a day's Stories play.
+        const items = [...d.items].reverse();
+        const first = items[0];
+        setKept(
+          first
+            ? [
+                {
+                  author: first.author,
+                  stories: items.map((st) => ({ ...st, seen: true })),
+                  unseen: false,
+                  closeFriends: false,
+                },
+              ]
+            : [],
+        );
+      })
+      .catch(() => setKept([]));
+  }, [params.archive]);
   useEffect(() => {
     if (!params.highlight) return;
     api<HighlightDetail>(`/stories/highlights/${params.highlight}`)
@@ -73,14 +103,14 @@ export default function Stories() {
       })
       .catch(() => setKept([]));
   }, [params.highlight]);
-  const rings = params.highlight ? kept : feed;
+  const rings = keptMode ? kept : feed;
   const { session } = useSession();
   const me = session.status === "signedIn" ? session.user.id : null;
 
   // Opened from a link with nothing loaded yet: load first.
   useEffect(() => {
-    if (!params.highlight && feed === null) loadStories();
-  }, [feed, params.highlight]);
+    if (!keptMode && feed === null) loadStories();
+  }, [feed, keptMode]);
 
   // Which person and which of their Stories, kept by id so a deleted one doesn't shift you.
   const [at, setAt] = useState<{ author: string; story: string } | null>(null);
@@ -91,13 +121,21 @@ export default function Stories() {
       leave(router);
       return;
     }
-    const first = ring.stories.find((st) => !st.seen) ?? ring.stories[0];
+    const first =
+      (params.story ? ring.stories.find((st) => st.id === params.story) : undefined) ??
+      ring.stories.find((st) => !st.seen) ??
+      ring.stories[0];
     if (first) setAt({ author: ring.author.id, story: first.id });
-  }, [at, rings, params.start, router]);
+  }, [at, rings, params.start, params.story, router]);
 
   useEffect(() => () => stopSound(), []);
 
+  // Once only: deleting your last Story closes the viewer, and the empty list that follows would
+  // otherwise close it a second time and take you back a screen too far.
+  const closed = useRef(false);
   const close = useCallback(() => {
+    if (closed.current) return;
+    closed.current = true;
     stopSound();
     if (router.canGoBack()) router.back();
     else router.replace("/home");
@@ -139,6 +177,13 @@ export default function Stories() {
         const id = story.id;
         step(1);
         dropStory(id);
+        setKept((k) =>
+          k
+            ? k
+                .map((r) => ({ ...r, stories: r.stories.filter((st) => st.id !== id) }))
+                .filter((r) => r.stories.length > 0)
+            : k,
+        );
       }}
     />
   );
@@ -197,7 +242,10 @@ function Viewer({
     p.muted = Boolean(story.sound);
   });
 
+  // Both are safe to call twice: holding twice must not take the time off twice, and running
+  // twice must not start two clocks.
   const run = useCallback(() => {
+    if (timer.current) return;
     startedAt.current = Date.now();
     progress.value = withTiming(1, { duration: left.current, easing: Easing.linear });
     timer.current = setTimeout(() => next.current(), left.current);
@@ -205,7 +253,8 @@ function Viewer({
   }, [progress, isVideo, player]);
 
   const hold = useCallback(() => {
-    if (timer.current) clearTimeout(timer.current);
+    if (!timer.current) return;
+    clearTimeout(timer.current);
     timer.current = null;
     cancelAnimation(progress);
     left.current = Math.max(0, left.current - (Date.now() - startedAt.current));
@@ -216,9 +265,13 @@ function Viewer({
     run();
     return () => {
       if (timer.current) clearTimeout(timer.current);
+      timer.current = null;
       if (holding.current) clearTimeout(holding.current);
     };
   }, [run]);
+  // The tap zones stop above the buttons at the bottom, so a tap meant for Delete or the reply
+  // box can never count as "next".
+  const [bottomHeight, setBottomHeight] = useState(0);
   useEffect(() => {
     if (!mine) markSeen(first.id);
     if (first.sound) playUse(first.sound, `story:${first.id}`);
@@ -369,6 +422,9 @@ function Viewer({
             style={StyleSheet.absoluteFill}
             contentFit={storyFit}
             nativeControls={false}
+            // Android: the player's own black cover lifts at the first frame, so the picture
+            // can't stay hidden when the video starts while the screen is still being laid out.
+            useExoShutter
           />
         ) : (
           <Image
@@ -391,7 +447,7 @@ function Viewer({
         />
 
         {/* Tap zones: back on the left third, next on the rest; hold anywhere to pause. */}
-        <View style={s.zones}>
+        <View style={[s.zones, { bottom: bottomHeight }]}>
           <Pressable
             style={s.zoneBack}
             onPress={() => !held && onBack()}
@@ -461,7 +517,11 @@ function Viewer({
           ) : null}
         </View>
 
-        <View style={[s.bottom, { paddingBottom: insets.bottom + 18 }]} pointerEvents="box-none">
+        <View
+          style={[s.bottom, { paddingBottom: insets.bottom + 18 }]}
+          pointerEvents="box-none"
+          onLayout={(e) => setBottomHeight(Math.round(e.nativeEvent.layout.height))}
+        >
           {story.caption ? <Text style={s.caption}>{story.caption}</Text> : null}
           {story.sound?.kind === "library" ? (
             <Text style={s.credit} numberOfLines={1}>
@@ -483,13 +543,17 @@ function Viewer({
                 </Text>
               </Pressable>
               <Pressable
+                // Stops the clock the moment a finger lands, so the Story can't end and close
+                // before the "Delete this Story?" sheet is up.
+                onPressIn={pause}
                 onPress={remove}
                 accessibilityRole="button"
                 accessibilityLabel="Delete this Story"
                 hitSlop={8}
-                style={s.trash}
+                style={({ pressed }) => [s.trash, pressed && s.trashPressed]}
               >
-                <Icon name="Trash" size={22} color="#ffffff" />
+                <Icon name="Trash" size={20} color="#ffffff" />
+                <Text style={s.trashText}>Delete</Text>
               </Pressable>
             </View>
           ) : (
@@ -562,7 +626,7 @@ const make = (t: NativeTheme) =>
     zones: { ...StyleSheet.absoluteFill, flexDirection: "row" },
     zoneBack: { flex: 1 },
     zoneNext: { flex: 2 },
-    top: { position: "absolute", top: 0, left: 0, right: 0, paddingHorizontal: 10 },
+    top: { position: "absolute", top: 0, left: 0, right: 0, paddingHorizontal: 10, zIndex: 2 },
     bars: { flexDirection: "row", gap: 4 },
     track: {
       flex: 1,
@@ -585,7 +649,15 @@ const make = (t: NativeTheme) =>
     when: { fontFamily: t.fonts.body, fontSize: 14 * t.textScale, color: "rgba(255,255,255,0.75)" },
     close: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
     music: { marginTop: 4, alignItems: "flex-start" },
-    bottom: { position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: 16, gap: 10 },
+    bottom: {
+      position: "absolute",
+      left: 0,
+      right: 0,
+      bottom: 0,
+      paddingHorizontal: 16,
+      gap: 10,
+      zIndex: 2,
+    },
     caption: {
       fontFamily: t.fonts.bold,
       fontSize: 18 * t.textScale,
@@ -641,11 +713,17 @@ const make = (t: NativeTheme) =>
     views: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 },
     viewsText: { fontFamily: t.fonts.bold, fontSize: 15 * t.textScale, color: "#ffffff" },
     trash: {
-      width: 44,
-      height: 44,
-      borderRadius: 22,
+      flexDirection: "row",
       alignItems: "center",
-      justifyContent: "center",
-      backgroundColor: "rgba(0,0,0,0.35)",
+      gap: 7,
+      minHeight: 44,
+      paddingLeft: 13,
+      paddingRight: 16,
+      borderRadius: 22,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: "rgba(255,255,255,0.35)",
+      backgroundColor: "rgba(0,0,0,0.45)",
     },
+    trashPressed: { backgroundColor: "rgba(0,0,0,0.7)" },
+    trashText: { fontFamily: t.fonts.bold, fontSize: 14.5 * t.textScale, color: "#ffffff" },
   });

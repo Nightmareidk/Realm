@@ -22,6 +22,34 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.1.4",
+    date: "2026-11-22",
+    title: "Delete your Stories anywhere",
+    highlights: [
+      "Your Story has a clear Delete button now. The Story stops the moment you touch it.",
+      "Your Archive has your Stories, from every day. Open one to watch or delete it.",
+      "Clips say so when a video is loading or didn't load, with a Try again button.",
+    ],
+    sections: [
+      {
+        heading: "Stories",
+        items: [
+          "On your own Story, Delete sits at the bottom right, next to who watched. The Story pauses as soon as your finger lands on it, so it can't move on while you choose.",
+          "A tap near the buttons at the bottom no longer skips to the next Story.",
+          "Your profile's Archive opens on your Stories: every one you shared, with its day, and \"Up now\" while it's still showing. Only you can see them. Open one to watch it or delete it.",
+          "On the website you can delete your Story too, and your Archive shows your Stories the same way.",
+        ],
+      },
+      {
+        heading: "Clips",
+        items: [
+          "While a Clip loads you see a spinner, and if it doesn't load you see why, with a Try again button, instead of a black screen.",
+          "Videos in Clips and Stories can no longer stay black on some Android phones.",
+        ],
+      },
+    ],
+  },
+  {
     version: "0.1.3",
     date: "2026-11-22",
     title: "Videos in posts",

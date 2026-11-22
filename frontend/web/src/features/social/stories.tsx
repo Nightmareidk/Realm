@@ -1,9 +1,9 @@
 "use client";
 
-import { CaretLeft, CaretRight, Eye, Pause, Play, Plus, X } from "@phosphor-icons/react";
+import { CaretLeft, CaretRight, Eye, Pause, Play, Plus, Trash, X } from "@phosphor-icons/react";
 import type { Story, StoryRing, StoryViewer as Viewer } from "@realm/contracts";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ScrollRow } from "@/components/scroll-row";
 import { player } from "@/features/music/player";
 import { openConversation } from "@/features/realtime/actions";
@@ -132,14 +132,17 @@ export function StoryRings({
  * hold to pause; Escape closes.
  */
 export function StoryViewer({
-  rings,
+  rings: given,
   start,
+  startAt = 0,
   title,
   onClose,
   onSeen,
 }: {
   rings: { author: Story["author"]; stories: Story[] }[];
   start: number;
+  /** Which of that person's Stories to start at (your archive opens at the one you picked). */
+  startAt?: number;
   /** A highlight's name, shown instead of the time. */
   title?: string;
   onClose: () => void;
@@ -147,11 +150,26 @@ export function StoryViewer({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [ring, setRing] = useState(start);
-  const [at, setAt] = useState(0);
+  const [at, setAt] = useState(startAt);
   const [paused, setPaused] = useState(false);
   const [progress, setProgress] = useState(0);
+  // Stories you deleted here drop out at once; the page reloads its own list when this closes.
+  const [gone, setGone] = useState<ReadonlySet<string>>(() => new Set());
+  const rings = useMemo(
+    () => given.map((r) => ({ ...r, stories: r.stories.filter((s) => !gone.has(s.id)) })),
+    [given, gone],
+  );
   const current = rings[ring];
   const story = current?.stories[at];
+  // The one that was showing is gone: the next one takes its place, or the next person's, or done.
+  useEffect(() => {
+    if (story || !current) return;
+    const after = rings.findIndex((r, i) => i > ring && r.stories.length > 0);
+    if (after >= 0) {
+      setRing(after);
+      setAt(0);
+    } else onClose();
+  }, [story, current, rings, ring, onClose]);
 
   useEffect(() => {
     const d = ref.current;
@@ -331,7 +349,13 @@ export function StoryViewer({
               </button>
             </div>
             {(story.caption || story.sound) && (
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[rgb(0_0_0/0.6)] to-transparent px-4 pt-16 pb-4">
+              <div
+                className={cx(
+                  "pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[rgb(0_0_0/0.6)] to-transparent px-4 pt-16",
+                  // Your own: above the Delete and views buttons.
+                  story.views !== null ? "pb-16" : "pb-4",
+                )}
+              >
                 {story.caption && (
                   <p className="mb-2 text-[1rem] font-bold text-fg">{story.caption}</p>
                 )}
@@ -343,7 +367,18 @@ export function StoryViewer({
               </div>
             )}
             {story.views !== null ? (
-              <StoryViews story={story} onOpen={(open) => setPaused(open)} />
+              <>
+                <StoryViews story={story} onOpen={(open) => setPaused(open)} />
+                <DeleteStory
+                  story={story}
+                  onAsk={(asking) => setPaused(asking)}
+                  onDeleted={() => {
+                    setGone((g) => new Set(g).add(story.id));
+                    setProgress(0);
+                    setPaused(false);
+                  }}
+                />
+              </>
             ) : (
               <StoryReply story={story} onTyping={(on) => setPaused(on)} />
             )}
@@ -414,6 +449,94 @@ function StoryViews({ story, onOpen }: { story: Story; onOpen: (open: boolean) =
               ))}
             </ul>
           )}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Your own Story: delete it, after a "Sure?" in the Story itself. */
+function DeleteStory({
+  story,
+  onAsk,
+  onDeleted,
+}: {
+  story: Story;
+  onAsk: (asking: boolean) => void;
+  onDeleted: () => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // A different Story: start with the question closed.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset when the Story changes.
+  useEffect(() => {
+    setAsking(false);
+    setError(null);
+  }, [story.id]);
+  const ask = (on: boolean) => {
+    setAsking(on);
+    setError(null);
+    onAsk(on);
+  };
+  const remove = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/stories/${story.id}`, { method: "DELETE" });
+      setAsking(false);
+      onDeleted();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Not deleted. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <button
+        type="button"
+        onPointerDown={() => onAsk(true)}
+        onClick={() => ask(true)}
+        className="absolute bottom-4 left-4 z-10 inline-flex items-center gap-1.5 rounded-full bg-[rgb(9_9_12/0.7)] px-3 py-1.5 text-[0.82rem] font-bold hover:bg-[rgb(9_9_12/0.85)]"
+      >
+        <Trash aria-hidden="true" size={15} />
+        Delete
+      </button>
+      {asking && (
+        <div
+          role="alertdialog"
+          aria-labelledby={`del-${story.id}`}
+          className="absolute inset-x-0 bottom-0 z-30 rounded-t-[22px] bg-surface p-5"
+        >
+          <p id={`del-${story.id}`} className="text-[1.15rem] font-bold">
+            Delete this Story?
+          </p>
+          <p className="mt-1 text-fg-soft">It's gone for everyone straight away.</p>
+          {error && (
+            <p role="alert" className="mt-2 font-bold text-danger">
+              {error}
+            </p>
+          )}
+          <div className="mt-4 flex gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void remove()}
+              className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-full bg-danger-line/12 font-bold text-danger shadow-[inset_0_0_0_1px_var(--r-danger-line)] disabled:opacity-60"
+            >
+              <Trash aria-hidden="true" size={17} />
+              {busy ? "Deleting…" : "Delete"}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => ask(false)}
+              className="h-11 flex-1 rounded-full bg-fg/10 font-bold"
+            >
+              Cancel
+            </button>
+          </div>
         </div>
       )}
     </>

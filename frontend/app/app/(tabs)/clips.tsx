@@ -4,6 +4,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   FlatList,
   type LayoutChangeEvent,
   Pressable,
@@ -149,6 +150,26 @@ function Clip({
     if (playing) player.play();
     else player.pause();
   }, [playing, player]);
+  // Loading and failing are said on screen: a black screen alone looks broken.
+  const [state, setState] = useState<"loading" | "ready" | "failed">(
+    player.status === "error" ? "failed" : player.status === "readyToPlay" ? "ready" : "loading",
+  );
+  useEffect(() => {
+    const sub = player.addListener("statusChange", ({ status }) => {
+      setState(status === "error" ? "failed" : status === "loading" ? "loading" : "ready");
+    });
+    return () => sub.remove();
+  }, [player]);
+  async function retry() {
+    if (!video) return;
+    setState("loading");
+    try {
+      await player.replaceAsync(mediaSource(video.url));
+      if (playing) player.play();
+    } catch {
+      setState("failed");
+    }
+  }
   useEffect(() => {
     if (!sound) return;
     if (playing && !muted) {
@@ -183,9 +204,26 @@ function Clip({
           contentFit={wide ? "contain" : "cover"}
           nativeControls={false}
           fullscreenOptions={{ enable: true, orientation: "landscape", autoExitOnRotate: true }}
+          // Android: the player's own black cover lifts at the first frame. Without it, a video
+          // that starts while the screen is still being laid out can stay black for good.
+          useExoShutter
         />
       </Pressable>
-      {muted ? (
+      {state === "loading" && playing ? (
+        <View style={s.status} pointerEvents="none">
+          <ActivityIndicator color="#ffffff" />
+        </View>
+      ) : null}
+      {state === "failed" ? (
+        <View style={s.status}>
+          <Text style={s.statusText}>This Clip didn't load.</Text>
+          <Pressable onPress={retry} accessibilityRole="button" hitSlop={8} style={s.retry}>
+            <Icon name="ArrowClockwise" size={16} color="#ffffff" />
+            <Text style={s.fullText}>Try again</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {muted && state === "ready" ? (
         <View style={s.mute} pointerEvents="none">
           <Icon name="SpeakerSlashFill" size={18} color="#ffffff" />
         </View>
@@ -340,6 +378,31 @@ const make = (t: NativeTheme) =>
       backgroundColor: "rgba(11,11,14,0.55)",
     },
     fullText: { fontFamily: t.fonts.bold, fontSize: 13.5 * t.textScale, color: "#ffffff" },
+    status: {
+      position: "absolute",
+      top: "44%",
+      left: 24,
+      right: 24,
+      alignItems: "center",
+      gap: 12,
+    },
+    statusText: {
+      fontFamily: t.fonts.bold,
+      fontSize: 15.5 * t.textScale,
+      color: "#ffffff",
+      ...shadow,
+    },
+    retry: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      minHeight: 44,
+      paddingHorizontal: 16,
+      borderRadius: 999,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: "rgba(255,255,255,0.35)",
+      backgroundColor: "rgba(11,11,14,0.55)",
+    },
     side: { position: "absolute", right: 8, bottom: 28, alignItems: "center", gap: 14 },
     sideBtn: { alignItems: "center", minWidth: 52, minHeight: 52, justifyContent: "center" },
     sideLabel: {

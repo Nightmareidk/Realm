@@ -1,4 +1,4 @@
-import type { Collection, FollowState, Post, Profile } from "@realm/contracts";
+import type { Collection, FollowState, Post, Profile, Story } from "@realm/contracts";
 import { FlashList } from "@shopify/flash-list";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
@@ -64,6 +64,12 @@ export function ProfileView({ username, top }: { username: string; top: ReactNod
           ? `/users/${username}/tagged`
           : `/users/${username}/posts${tab === "clips" ? "?kind=clip" : ""}`;
   const list = usePosts(profile ? path : null);
+  // Your archive holds your Stories from every day (open one to watch or delete it) and the posts
+  // you archived. Stories first, as people look there for a Story they want gone.
+  const [archiveKind, setArchiveKind] = useState<"stories" | "posts">("stories");
+  const storiesShown = Boolean(profile?.isSelf) && tab === "archive" && archiveKind === "stories";
+  const myStories = useApi<{ items: Story[] }>(storiesShown ? "/stories/archive" : null);
+  const reloadStories = myStories.reload;
   // Their Stories right now, for the ring on their picture.
   const rings = useStories();
   const ring = rings?.find((r) => r.author.username === username);
@@ -74,7 +80,9 @@ export function ProfileView({ username, top }: { username: string; top: ReactNod
   useFocusEffect(
     useCallback(() => {
       reload();
-    }, [reload]),
+      // Back from watching one: a Story you deleted there is gone from the grid.
+      if (storiesShown) reloadStories();
+    }, [reload, reloadStories, storiesShown]),
   );
   useLiveEvent("PROFILE_COUNTS", (d) => {
     if (!profile || d.userId !== profile.user.id) return;
@@ -528,8 +536,60 @@ export function ProfileView({ username, top }: { username: string; top: ReactNod
           )}
         </HScroll>
       ) : null}
+      {tab === "archive" && profile.isSelf ? (
+        <View style={s.folders} accessibilityRole="tablist">
+          {(
+            [
+              ["stories", "Stories"],
+              ["posts", "Posts"],
+            ] as const
+          ).map(([kind, label]) => {
+            const on = archiveKind === kind;
+            return (
+              <Pressable
+                key={kind}
+                onPress={() => setArchiveKind(kind)}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: on }}
+                style={[s.folder, on && { backgroundColor: theme.colors.text }]}
+              >
+                <Text style={[s.folderText, on && { color: theme.colors.bg }]}>{label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
     </View>
   );
+
+  if (storiesShown) {
+    return (
+      <FlashList
+        data={myStories.data?.items ?? []}
+        numColumns={3}
+        keyExtractor={(st) => st.id}
+        renderItem={({ item }) => <StoryTile story={item} />}
+        ListHeaderComponent={header}
+        ListEmptyComponent={
+          myStories.loading || (!myStories.data && !myStories.error) ? (
+            <Loading shape="grid" count={9} />
+          ) : myStories.error ? (
+            <Problem message={myStories.error} onRetry={myStories.reload} />
+          ) : (
+            <Empty
+              title="No Stories yet"
+              line="Your Stories stay here after their day is over. Only you can see them. Open one to delete it."
+            />
+          )
+        }
+        refreshing={false}
+        onRefresh={() => {
+          reload();
+          myStories.reload();
+        }}
+      />
+    );
+  }
 
   return (
     <FlashList
@@ -705,8 +765,86 @@ function Tile({ post }: { post: Post }) {
   );
 }
 
+/** One of your Stories in your archive: its day, and "Up now" while it's still showing. */
+function StoryTile({ story }: { story: Story }) {
+  const s = useStyles(make);
+  const { t, accent } = useTheme();
+  const router = useRouter();
+  const width = useContentWidth(935);
+  const size = (width - 4) / 3;
+  const made = new Date(story.createdAt);
+  const live = new Date(story.expiresAt).getTime() > Date.now();
+  const month = made.toLocaleDateString(undefined, { month: "short" });
+  return (
+    <Pressable
+      onPress={() =>
+        router.push({ pathname: "/stories", params: { archive: "1", story: story.id } })
+      }
+      accessibilityRole="button"
+      accessibilityLabel={`Your Story from ${made.toLocaleDateString(undefined, { day: "numeric", month: "long" })}${live ? ", still showing" : ""}. Open it to watch or delete it`}
+      style={[s.tile, { width: size, height: size * 1.25 }]}
+    >
+      {story.media.kind === "image" ? (
+        <Image
+          transition={150}
+          source={mediaSource(story.media.url)}
+          style={StyleSheet.absoluteFill}
+          contentFit="cover"
+          recyclingKey={story.media.id}
+        />
+      ) : (
+        <View style={s.storyVideo}>
+          <Icon name="PlayFill" size={22} color={t.colors.textSoft} />
+        </View>
+      )}
+      <View style={s.storyDate}>
+        <Text style={s.storyDay}>{made.getDate()}</Text>
+        <Text style={s.storyMonth}>{month}</Text>
+      </View>
+      {live ? (
+        <View style={[s.storyLive, { backgroundColor: accent }]}>
+          <Text style={[s.storyLiveText, { color: t.colors.onAccent }]}>Up now</Text>
+        </View>
+      ) : null}
+    </Pressable>
+  );
+}
+
 const make = (t: NativeTheme) =>
   StyleSheet.create({
+    storyVideo: {
+      ...StyleSheet.absoluteFill,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: t.colors.surfaceRaised,
+    },
+    storyDate: {
+      position: "absolute",
+      top: 6,
+      left: 6,
+      minWidth: 34,
+      paddingVertical: 3,
+      paddingHorizontal: 5,
+      borderRadius: 8,
+      alignItems: "center",
+      backgroundColor: "rgba(9,9,12,0.62)",
+    },
+    storyDay: { fontFamily: t.fonts.displayBold, fontSize: 15, lineHeight: 18, color: "#ffffff" },
+    storyMonth: {
+      fontFamily: t.fonts.bold,
+      fontSize: 10.5,
+      lineHeight: 13,
+      color: "rgba(255,255,255,0.85)",
+    },
+    storyLive: {
+      position: "absolute",
+      left: 6,
+      bottom: 6,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 999,
+    },
+    storyLiveText: { fontFamily: t.fonts.bold, fontSize: 11 * t.textScale },
     nameRow: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" },
     banner: { height: 150, overflow: "hidden" },
     body: { paddingHorizontal: 16, marginTop: -40 },

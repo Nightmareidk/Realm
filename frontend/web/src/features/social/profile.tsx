@@ -291,11 +291,21 @@ export function ProfileView({ username }: { username: string }) {
     `/stories/highlights/of/${encodeURIComponent(username)}`,
   );
   const stories = useFetch<{ items: Story[] }>(`/stories/of/${encodeURIComponent(username)}`);
+  // Your archive: your Stories from every day (open one to watch or delete it), and the posts you
+  // archived. Stories first, as people look there for a Story they want gone.
+  const [archiveKind, setArchiveKind] = useState<"stories" | "posts">("stories");
+  const storiesShown = Boolean(p?.isSelf) && tab === "archive" && archiveKind === "stories";
+  const myStories = useFetch<{ items: Story[] }>(storiesShown ? "/stories/archive" : null);
   const [list, setList] = useState<Post[]>([]);
   const [open, setOpen] = useState<Post | null>(null);
   const [people, setPeople] = useState<"followers" | "following" | null>(null);
   const [making, setMaking] = useState(false);
-  const [watching, setWatching] = useState<{ title?: string; stories: Story[] } | null>(null);
+  const [watching, setWatching] = useState<{
+    title?: string;
+    stories: Story[];
+    /** Where to start (your archive opens at the one you picked). */
+    at?: number;
+  } | null>(null);
   const [follow, setFollow] = useState<FollowState>("none");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
@@ -769,7 +779,112 @@ export function ProfileView({ username }: { username: string }) {
           )}
         </ScrollRow>
       )}
-      {!canList ? (
+      {tab === "archive" && p.isSelf && (
+        <div role="tablist" aria-label="Archive" className="mb-4 flex gap-2">
+          {(
+            [
+              ["stories", "Stories"],
+              ["posts", "Posts"],
+            ] as const
+          ).map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={archiveKind === k}
+              onClick={() => setArchiveKind(k)}
+              className={cx(
+                "h-9 shrink-0 rounded-full px-4 text-[0.9rem] font-bold whitespace-nowrap",
+                archiveKind === k ? "bg-fg text-base" : "bg-fg/8 text-fg-soft hover:text-fg",
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {storiesShown ? (
+        myStories.error && !myStories.data ? (
+          <div className="py-14 text-center">
+            <p className="font-bold text-fg">{myStories.error}</p>
+            <button
+              type="button"
+              onClick={() => void myStories.reload()}
+              className="mt-3 h-10 rounded-full bg-fg/8 px-5 font-bold"
+            >
+              Try again
+            </button>
+          </div>
+        ) : !myStories.data ? (
+          <p role="status" className="py-14 text-center text-fg-soft">
+            Loading your Stories…
+          </p>
+        ) : myStories.data.items.length === 0 ? (
+          <div className="py-14 text-center">
+            <p className="font-display text-[1.3rem] font-extrabold text-fg">No Stories yet</p>
+            <p className="mt-1 text-fg-soft">
+              Your Stories stay here after their day is over. Only you can see them. Open one to
+              delete it.
+            </p>
+          </div>
+        ) : (
+          <ul className="grid grid-cols-3 gap-1 overflow-hidden rounded-[18px]">
+            {myStories.data.items.map((st, i, all) => {
+              const made = new Date(st.createdAt);
+              const live = new Date(st.expiresAt).getTime() > Date.now();
+              return (
+                <li key={st.id}>
+                  <button
+                    type="button"
+                    // They play oldest first, starting at this one.
+                    onClick={() =>
+                      setWatching({
+                        stories: [...all].reverse().map((x) => ({ ...x, seen: true })),
+                        at: all.length - 1 - i,
+                      })
+                    }
+                    className="group relative block aspect-[4/5] w-full overflow-hidden bg-surface-raised"
+                  >
+                    {st.media.kind === "video" ? (
+                      <video
+                        src={st.media.url}
+                        muted
+                        playsInline
+                        preload="metadata"
+                        className="size-full object-cover"
+                      />
+                    ) : (
+                      // biome-ignore lint/performance/noImgElement: your own Story photos, behind an access check.
+                      <img
+                        src={st.media.url}
+                        alt=""
+                        loading="lazy"
+                        className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                      />
+                    )}
+                    <span className="absolute top-2 left-2 grid min-w-9 justify-items-center rounded-lg bg-[rgb(9_9_12/0.62)] px-1.5 py-1 leading-none text-white">
+                      <span className="font-display text-[1rem] font-extrabold">
+                        {made.getDate()}
+                      </span>
+                      <span className="mt-0.5 text-[0.7rem] font-bold opacity-85">
+                        {made.toLocaleDateString(undefined, { month: "short" })}
+                      </span>
+                    </span>
+                    {live && (
+                      <span className="absolute bottom-2 left-2 rounded-full bg-accent px-2 py-0.5 text-[0.72rem] font-bold text-on-accent">
+                        Up now
+                      </span>
+                    )}
+                    <span className="sr-only">
+                      {`Your Story from ${made.toLocaleDateString(undefined, { day: "numeric", month: "long" })}${live ? ", still showing" : ""}. Open it to watch or delete it`}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )
+      ) : !canList ? (
         <div className="py-14 text-center">
           <LockSimple aria-hidden="true" size={36} className="mx-auto text-fg-soft" />
           <p className="mt-3 font-display text-[1.3rem] font-extrabold text-fg">
@@ -928,10 +1043,13 @@ export function ProfileView({ username }: { username: string }) {
         <StoryViewer
           rings={[{ author: (watching.stories[0] as Story).author, stories: watching.stories }]}
           start={0}
+          startAt={watching.at ?? 0}
           title={watching.title}
           onClose={() => {
             setWatching(null);
             void stories.reload();
+            // A Story deleted while watching leaves the archive too.
+            if (storiesShown) void myStories.reload();
           }}
         />
       )}
