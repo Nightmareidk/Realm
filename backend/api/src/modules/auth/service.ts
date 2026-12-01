@@ -251,6 +251,8 @@ export class AuthService {
   async requestLoginCode(raw: string, client: ClientContext) {
     const login = raw.trim().toLowerCase();
     await this.enforce(Limits.loginCodeIp, client.ip);
+    // The review account has a fixed code: nothing to send.
+    if (login === this.reviewAccount().email) return;
     await this.enforce(Limits.loginCodeAccount, login);
     const user = await this.findByLogin(login);
     if (!user || (user.status !== "active" && user.status !== "deactivated")) return;
@@ -284,6 +286,14 @@ export class AuthService {
       new AppError(401, "INVALID_CODE", "That code isn't right or has expired. Ask for a new one.");
 
     const user = await this.findByLogin(login);
+    if (user && this.isReviewLogin(login, body.emailCode)) {
+      if (user.status === "suspended") {
+        throw new AppError(403, "ACCOUNT_SUSPENDED", "This account is suspended");
+      }
+      if (user.status !== "active" && user.status !== "deactivated") throw wrong();
+      await this.secondStep(user, body.code, client);
+      return this.finishLogin(user, login, client);
+    }
     const key = user ? `login-code:${user.id}` : null;
     const saved = key ? await this.deps.kv.get(key) : null;
     if (!user || !key || !saved) {
@@ -314,6 +324,28 @@ export class AuthService {
     await this.secondStep(user, body.code, client);
     if (!(await this.deps.kv.take(key))) throw wrong();
     return this.finishLogin(user, login, client);
+  }
+
+  /**
+   * The review account (AIASD_REVIEW_EMAIL and AIASD_REVIEW_CODE on the server), the same rule as
+   * the course's login: that one address signs in with that fixed 4-digit code. Empty when the
+   * server doesn't set both, or the code isn't 4 digits.
+   */
+  private reviewAccount(): { email: string; code: string } {
+    const email = (this.deps.config.AIASD_REVIEW_EMAIL ?? "").trim().toLowerCase();
+    const code = (this.deps.config.AIASD_REVIEW_CODE ?? "").trim();
+    return email && /^\d{4}$/.test(code) ? { email, code } : { email: "", code: "" };
+  }
+
+  private isReviewLogin(login: string, code: string): boolean {
+    const review = this.reviewAccount();
+    if (!review.email || login !== review.email) return false;
+    // Both sides through the same HMAC, so the comparison takes the same time for any guess.
+    const secret = this.deps.config.REALM_SECRET;
+    return safeEqual(
+      hmacHex(secret, `review:${String(code).trim()}`),
+      hmacHex(secret, `review:${review.code}`),
+    );
   }
 
   private async finishLogin(user: UserRow, login: string, client: ClientContext) {

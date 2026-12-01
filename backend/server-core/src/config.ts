@@ -46,6 +46,13 @@ const Env = z.object({
    */
   REALM_LOGIN_CODE_FILE: z.string().optional(),
   /**
+   * The review account, for a store's reviewer and the course's test devices: when both are set,
+   * that one email address signs in with that fixed 4-digit code and no email is sent. Without
+   * both (or with a code that isn't 4 digits), nothing changes. Set them only on the server.
+   */
+  AIASD_REVIEW_EMAIL: z.string().optional(),
+  AIASD_REVIEW_CODE: z.string().optional(),
+  /**
    * End-to-end encrypted DMs (docs/E2EE.md phase 2). Off by default: the prototype engine has
    * not been audited, so this is for the test server only until phase 5.
    */

@@ -272,6 +272,52 @@ describe("login & sessions", () => {
     expect((await withCode(code as string)).statusCode).toBe(401); // used up
   });
 
+  it("lets the review account sign in with its fixed code, and nobody else", async () => {
+    const { account } = await register();
+    const other = await register();
+    const config = t.deps.config;
+    const withCode = (login: string, emailCode: string) =>
+      t.app.inject({
+        method: "POST",
+        url: "/v1/auth/login/code",
+        headers: browser(),
+        payload: { login, emailCode },
+        remoteAddress: nextIp(),
+      });
+    try {
+      // Not set up: the fixed code does nothing.
+      expect((await withCode(account.email, "2468")).statusCode).toBe(401);
+
+      config.AIASD_REVIEW_EMAIL = ` ${account.email.toUpperCase()} `;
+      config.AIASD_REVIEW_CODE = "2468";
+      const before = t.mailer.last(account.email);
+      const send = await t.app.inject({
+        method: "POST",
+        url: "/v1/auth/login/code/send",
+        headers: browser(),
+        payload: { login: account.email },
+        remoteAddress: nextIp(),
+      });
+      expect(send.statusCode).toBe(202);
+      expect(t.mailer.last(account.email)).toBe(before); // no email for the review account
+
+      expect((await withCode(account.email, "1357")).statusCode).toBe(401);
+      expect((await withCode(other.account.email, "2468")).statusCode).toBe(401);
+      expect((await withCode(account.username, "2468")).statusCode).toBe(401); // the address only
+      const ok = await withCode(account.email, "2468");
+      expect(ok.statusCode).toBe(200);
+      expect(ok.json().user.username).toBe(account.username);
+      expect((await withCode(account.email, "2468")).statusCode).toBe(200); // works again
+
+      // A code that isn't 4 digits turns the review account off.
+      config.AIASD_REVIEW_CODE = "24680";
+      expect((await withCode(account.email, "24680")).statusCode).not.toBe(200);
+    } finally {
+      config.AIASD_REVIEW_EMAIL = undefined;
+      config.AIASD_REVIEW_CODE = undefined;
+    }
+  });
+
   it("lists sessions, revokes one, and logs out", async () => {
     const { account, cookie: first } = await register();
     const second = await t.app.inject({
