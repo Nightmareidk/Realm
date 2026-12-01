@@ -8,6 +8,7 @@
       "node": "24.16.0",
       "pnpm": "12.6.0",
       "developmentClient": true,
+      "environment": "development",
       "distribution": "internal",
       "android": {
         "buildType": "apk"
@@ -16,7 +17,13 @@
     "preview": {
       "node": "24.16.0",
       "pnpm": "12.6.0",
+      "environment": "preview",
       "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_REALM_API_URL": "https://api.tomyrealm.com",
+        "EXPO_PUBLIC_REALM_GATEWAY_URL": "wss://api.tomyrealm.com/gateway",
+        "EXPO_PUBLIC_REALM_WEB_URL": "https://tomyrealm.com"
+      },
       "android": {
         "buildType": "apk"
       }
@@ -25,6 +32,7 @@
       "node": "24.16.0",
       "pnpm": "12.6.0",
       "autoIncrement": true,
+      "environment": "production",
       "env": {
         "EXPO_PUBLIC_REALM_API_URL": "https://api.tomyrealm.com",
         "EXPO_PUBLIC_REALM_GATEWAY_URL": "wss://api.tomyrealm.com/gateway",

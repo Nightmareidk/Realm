@@ -8,6 +8,14 @@ import { useSession } from "@/session";
 import { type NativeTheme, useStyles } from "@/theme";
 import { Field, Notice, Pill, TextLink, Title } from "@/ui";
 
+/**
+ * The review account behind the Demo button, from the build settings (eas.json), for a store's
+ * reviewer and the course's test devices. Without both values the button isn't shown.
+ */
+const REVIEW_EMAIL = (process.env.EXPO_PUBLIC_REVIEW_EMAIL ?? "").trim();
+const REVIEW_CODE = (process.env.EXPO_PUBLIC_REVIEW_CODE ?? "").trim();
+const HAS_DEMO = REVIEW_EMAIL.includes("@") && /^\d{4}$/.test(REVIEW_CODE);
+
 /** Seconds before another one-time code can be asked for. */
 const RESEND_WAIT = 30;
 
@@ -20,8 +28,9 @@ export default function SignIn() {
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
   const [errors, setErrors] = useState<Errors>({});
-  // Sign in with a 4-digit code sent by email, instead of the password.
-  const [byCode, setByCode] = useState(false);
+  // Sign in with a 4-digit code sent by email (the default), or with the password.
+  const [byCode, setByCode] = useState(true);
+  const [demoPending, setDemoPending] = useState(false);
   const [codeSent, setCodeSent] = useState(false);
   const [emailCode, setEmailCode] = useState("");
   const [wait, setWait] = useState(0);
@@ -67,6 +76,25 @@ export default function SignIn() {
       setNotice(err instanceof ApiError ? err.message : "Couldn't send the code. Try again.");
     } finally {
       setSending(false);
+    }
+  }
+
+  /** Demo: signs in with the review account and opens Home. */
+  async function demo() {
+    if (!HAS_DEMO || demoPending || pending) return;
+    setDemoPending(true);
+    setErrors({});
+    setNotice(null);
+    try {
+      await signInWithCode(REVIEW_EMAIL, REVIEW_CODE);
+      router.replace("/home");
+    } catch (err) {
+      setDemoPending(false);
+      setNotice(
+        err instanceof ApiError && err.code !== "INVALID_CODE"
+          ? err.message
+          : "The demo account isn't available right now. Try again later.",
+      );
     }
   }
 
@@ -210,6 +238,15 @@ export default function SignIn() {
           pending={pending || sending}
           onPress={submit}
         />
+        {HAS_DEMO ? (
+          <Pill
+            kind="ghost"
+            label="Demo"
+            pendingLabel="Opening the demo"
+            pending={demoPending}
+            onPress={demo}
+          />
+        ) : null}
         <View style={s.across}>
           <Text style={s.acrossText}>New here?</Text>
           <TextLink label="Create your profile" onPress={() => router.replace("/sign-up")} />
