@@ -185,14 +185,24 @@ export default function Inbox() {
           <Text style={s.title} accessibilityRole="header">
             Messages
           </Text>
-          <Pressable
-            onPress={() => router.push("/new-message")}
-            accessibilityRole="button"
-            accessibilityLabel="New message"
-            style={s.icon}
-          >
-            <Icon name="NotePencil" size={25} color={t.colors.text} />
-          </Pressable>
+          <View style={s.headActions}>
+            <Pressable
+              onPress={() => router.push("/message-helper")}
+              accessibilityRole="button"
+              accessibilityLabel="Message helper: AI writes a message for you"
+              style={s.icon}
+            >
+              <Icon name="Sparkle" size={25} color={t.colors.text} />
+            </Pressable>
+            <Pressable
+              onPress={() => router.push("/new-message")}
+              accessibilityRole="button"
+              accessibilityLabel="New message"
+              style={s.icon}
+            >
+              <Icon name="NotePencil" size={25} color={t.colors.text} />
+            </Pressable>
+          </View>
         </View>
         {/* Chats, your Spaces and your friends: where all the talking lives. */}
         <View style={s.sections} accessibilityRole="tablist">
@@ -435,6 +445,7 @@ const make = (t: NativeTheme) =>
       borderBottomColor: t.colors.border,
     },
     titleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+    headActions: { flexDirection: "row", alignItems: "center" },
     title: {
       fontFamily: t.fonts.displayBold,
       fontSize: 28 * t.textScale,

@@ -23,6 +23,7 @@ import { e2eeRoutes } from "./modules/e2ee/routes";
 import { E2eeService } from "./modules/e2ee/service";
 import { friendRoutes } from "./modules/friends/routes";
 import { helpRoutes } from "./modules/help/routes";
+import { helperRoutes } from "./modules/helper/routes";
 import { mediaRoutes } from "./modules/media/routes";
 import { musicRoutes, soundRoutes, storyRoutes } from "./modules/music/routes";
 import { MusicService } from "./modules/music/service";
@@ -135,6 +136,7 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
       await v1.register(storyRoutes(deps, music), { prefix: "/stories" });
       await v1.register(placeRoutes(deps), { prefix: "/places" });
       await v1.register(helpRoutes(deps), { prefix: "/help" });
+      await v1.register(helperRoutes(deps), { prefix: "/helper" });
       // The API's map is for building Realm, not for strangers mapping it out: off in production.
       if (!deps.config.isProduction) {
         v1.get("/openapi.json", { schema: { hide: true } }, async () => app.swagger());

@@ -53,6 +53,12 @@ const Env = z.object({
   AIASD_REVIEW_EMAIL: z.string().optional(),
   AIASD_REVIEW_CODE: z.string().optional(),
   /**
+   * The AI message helper (Groq, https://groq.com): writes a message from what the user asks.
+   * Unset: the helper answers "not available". The key stays on the server, never in the app.
+   */
+  GROQ_API_KEY: z.string().optional(),
+  HELPER_MODEL: z.string().default("openai/gpt-oss-120b"),
+  /**
    * End-to-end encrypted DMs (docs/E2EE.md phase 2). Off by default: the prototype engine has
    * not been audited, so this is for the test server only until phase 5.
    */

@@ -23,14 +23,24 @@ export interface ChangelogEntry {
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
     version: "0.1.4",
-    date: "2026-11-22",
-    title: "Delete your Stories anywhere",
+    date: "2026-12-05",
+    title: "A message helper, and Stories you can delete",
     highlights: [
+      "New: the message helper. Tap the sparkle in Messages, say what you want to say, and AI writes it for you.",
+      "Signing in now sends a 4-digit code to your email by default. Your password still works too.",
       "Your Story has a clear Delete button now. The Story stops the moment you touch it.",
       "Your Archive has your Stories, from every day. Open one to watch or delete it.",
       "Clips say so when a video is loading or didn't load, with a Try again button.",
     ],
     sections: [
+      {
+        heading: "Message helper",
+        items: [
+          "In Messages, tap the sparkle next to New message. Say what you want to say, like \"ask the group to move the meeting to Friday, politely\", and the helper writes a message you can copy into any chat.",
+          "It uses AI. It only sees what you type on its screen, never your chats, and nothing you type is kept. Every answer is marked \"AI answer\".",
+          "You can use it 20 times a day. If an answer is wrong or rude, tap Report and say why.",
+        ],
+      },
       {
         heading: "Stories",
         items: [

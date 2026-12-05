@@ -128,6 +128,12 @@ export const Limits = {
   placeSearch: { bucket: "places:search:user", limit: 40, windowSeconds: 60 },
   /** The little help chat in settings. */
   helpAsk: { bucket: "help:ask:user", limit: 30, windowSeconds: 300 },
+  /** The AI message helper: 20 answers a day; only answers that came back are counted. */
+  helperWrite: { bucket: "helper:write:user", limit: 20, windowSeconds: 86_400 },
+  /** ...and no more than a few at once, so the AI service isn't hammered. */
+  helperBurst: { bucket: "helper:burst:user", limit: 6, windowSeconds: 60 },
+  /** Reports on the helper's answers: 20 a day. */
+  helperReport: { bucket: "helper:report:user", limit: 20, windowSeconds: 86_400 },
   /** Sharing your own songs, and reporting someone's. */
   songUpload: { bucket: "music:song:user", limit: 10, windowSeconds: 86_400 },
   songReport: { bucket: "music:report:user", limit: 20, windowSeconds: 3600 },

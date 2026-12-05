@@ -78,6 +78,8 @@ export const ErrorCode = z.enum([
   "EPOCH_STALE",
   /** This chat is end-to-end encrypted: the server only takes ciphertext for it. */
   "ENCRYPTED_CHAT",
+  /** The AI message helper can't answer right now (its AI service is down or not set up). */
+  "HELPER_UNAVAILABLE",
 ]);
 export type ErrorCode = z.infer<typeof ErrorCode>;
 
