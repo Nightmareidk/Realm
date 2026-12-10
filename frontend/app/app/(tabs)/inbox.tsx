@@ -231,8 +231,8 @@ export default function Inbox() {
           <>
             <Text style={s.note}>
               {secureChats
-                ? "Chats with a lock are end-to-end encrypted. The others aren't yet."
-                : "Not end-to-end encrypted yet"}
+                ? "Chats with a lock are end-to-end encrypted"
+                : "Only the people in a chat can open it"}
             </Text>
             <View style={s.chips} accessibilityRole="tablist">
               {FILTERS.map((f) => {

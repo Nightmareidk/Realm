@@ -4,6 +4,7 @@ import {
   ArrowBendUpLeft,
   ArrowDown,
   Flag,
+  HourglassMedium,
   PencilSimple,
   Plus,
   PushPin,
@@ -438,6 +439,8 @@ export function Chat({
                           <UserMinus aria-hidden="true" size={15} />
                         ) : it.message.type === "system_recipient_add" ? (
                           <UserPlus aria-hidden="true" size={15} />
+                        ) : it.message.type === "system_disappear" ? (
+                          <HourglassMedium aria-hidden="true" size={15} />
                         ) : (
                           <PencilSimple aria-hidden="true" size={15} />
                         )}
@@ -456,7 +459,10 @@ export function Chat({
                             </>
                           )}
                         </span>
-                        <time dateTime={it.message.createdAt} className="text-[0.82rem]">
+                        <time
+                          dateTime={it.message.createdAt}
+                          className="shrink-0 text-[0.82rem] whitespace-nowrap"
+                        >
                           {timeFormat.format(new Date(it.message.createdAt))}
                         </time>
                       </span>
@@ -473,7 +479,10 @@ export function Chat({
                           <strong className="font-bold text-fg">{who}</strong>{" "}
                           {who === "You" ? "joined." : "joined. Say hi."}
                         </span>
-                        <time dateTime={it.message.createdAt} className="text-[0.82rem]">
+                        <time
+                          dateTime={it.message.createdAt}
+                          className="shrink-0 text-[0.82rem] whitespace-nowrap"
+                        >
                           {timeFormat.format(new Date(it.message.createdAt))}
                         </time>
                       </span>
@@ -657,8 +666,7 @@ function ConversationStart({ conversation: c }: { conversation: Conversation }) 
         {c.type === "dm"
           ? "This is the start of your conversation."
           : `This is the start of the group, with ${c.recipients.length + 1} people.`}{" "}
-        Direct messages aren't end-to-end encrypted yet, so Realm's servers can read them;
-        end-to-end encryption is planned before public launch.
+        Only the people in it can open it, unless someone reports a message.
       </p>
     </div>
   );
@@ -677,6 +685,8 @@ function noteText(m: Message, meId: string, names: Map<string, string>) {
       return m.content
         ? `${who} named the group ${m.content}.`
         : `${who} removed the group's name.`;
+    case "system_disappear":
+      return `${who} ${m.content}.`;
     case "system_recipient_add":
       return `${who} added ${them}.`;
     case "system_recipient_remove":

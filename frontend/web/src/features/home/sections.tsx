@@ -13,14 +13,14 @@ export function PrivacySection() {
   const rows = [
     {
       title: "Protected, not end-to-end encrypted",
-      body: "Spaces, posts, profiles and, for now, direct messages. They're encrypted on their way to Realm, and every conversation says which kind of protection it has.",
+      body: "Spaces, posts, profiles and direct messages. Only the people in a chat can open it, and messages can disappear by themselves.",
       when: "Today",
       now: true,
     },
     {
-      title: "End-to-end encryption for direct messages",
-      body: "Before public launch, direct messages and group chats will be end-to-end encrypted, so only the people in them can read them. Not even Realm.",
-      when: "Before public launch",
+      title: "End-to-end encryption, if you want it",
+      body: "Coming to the app: a switch in a chat between two people. Then only those two phones can read it. Not even Realm.",
+      when: "Next",
       now: false,
     },
   ];

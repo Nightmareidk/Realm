@@ -70,7 +70,6 @@ export class ResendMailer implements Mailer {
             ms: Date.now() - started,
             tries: attempt + 1,
             toDomain: mail.to.split("@").pop()?.toLowerCase(),
-            subject: mail.subject,
           },
           "mail sent",
         );

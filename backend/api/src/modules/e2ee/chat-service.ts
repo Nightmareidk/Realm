@@ -60,8 +60,13 @@ export class E2eeChatService {
     return this.deps.db;
   }
 
-  private requireOn() {
-    if (this.deps.config.REALM_E2EE_DMS !== "on") throw notFound("Encrypted chats");
+  /** On for everyone, or while it's being tried out, only for the accounts trying it. */
+  private requireOn(auth: ResolvedSession) {
+    const { REALM_E2EE_DMS: mode, REALM_E2EE_TESTERS: testers } = this.deps.config;
+    if (mode === "on") return;
+    const id = auth.userId.toString();
+    if (mode === "testers" && testers.split(",").some((t) => t.trim() === id)) return;
+    throw notFound("Encrypted chats");
   }
 
   private async enforce(rule: (typeof Limits)[keyof typeof Limits], key: string) {
@@ -82,8 +87,8 @@ export class E2eeChatService {
     }
   }
 
-  private async activeDevices(channelId: bigint) {
-    return this.db
+  private async activeDevices(channelId: bigint, db: Pick<Deps["db"], "select"> = this.db) {
+    return db
       .select({ deviceId: e2eeGroupDevices.deviceId, userId: e2eeGroupDevices.userId })
       .from(e2eeGroupDevices)
       .innerJoin(devices, eq(devices.id, e2eeGroupDevices.deviceId))
@@ -97,12 +102,35 @@ export class E2eeChatService {
   }
 
   /** The devices to deliver to, after checking the caller's device is in the group. */
-  private async others(channelId: bigint, deviceId: bigint) {
+  private async others(channelId: bigint, deviceId: bigint, recipients: bigint[]) {
     const all = await this.activeDevices(channelId);
-    if (!all.some((d) => d.deviceId === deviceId)) {
-      throw new AppError(403, "FORBIDDEN", "This device isn't part of this chat.");
+    // A new phone: theirs isn't in the chat any more, or this one isn't in it yet. Sending now
+    // would reach nobody, so the device is told to set the chat up again.
+    const here = new Set(all.map((d) => d.userId));
+    if (!all.some((d) => d.deviceId === deviceId) || recipients.some((r) => !here.has(r))) {
+      throw conflict("GROUP_ENDED", "This chat needs setting up again. Try once more.");
     }
     return all.filter((d) => d.deviceId !== deviceId);
+  }
+
+  /**
+   * This device was let into a newer group of this chat and hasn't fetched that yet: what it
+   * would send now is locked with keys the others no longer have.
+   */
+  private async refuseBehind(tx: Pick<Deps["db"], "select">, channelId: bigint, deviceId: bigint) {
+    const [waiting] = await tx
+      .select({ id: e2eeMessages.id })
+      .from(e2eeDeliveries)
+      .innerJoin(e2eeMessages, eq(e2eeMessages.id, e2eeDeliveries.messageId))
+      .where(
+        and(
+          eq(e2eeDeliveries.deviceId, deviceId),
+          eq(e2eeMessages.channelId, channelId),
+          eq(e2eeMessages.kind, "welcome"),
+        ),
+      )
+      .limit(1);
+    if (waiting) throw stale();
   }
 
   /** Tells people's live connections something is waiting. Says nothing about what. */
@@ -124,15 +152,22 @@ export class E2eeChatService {
 
   /** Opens, or finds, the encrypted DM with someone. The same who-can-message rules as any DM. */
   async open(auth: ResolvedSession, recipientId: string): Promise<EncryptedGroupState> {
-    this.requireOn();
+    this.requireOn(auth);
     await this.e2ee.approvedCaller(auth);
     await this.enforce(Limits.e2eeOpen, auth.userId.toString());
+    // Before making the conversation, so a chat that can't start isn't left empty in the Inbox.
+    const [ready] = await this.db
+      .select({ id: devices.id })
+      .from(devices)
+      .where(and(eq(devices.userId, BigInt(recipientId)), eq(devices.status, "approved")))
+      .limit(1);
+    if (!ready) throw conflict("NOT_SET_UP", "They haven't set up encrypted chats yet.");
     const conversation = await this.dms.open(auth.userId, { recipientIds: [recipientId] }, "mls");
     return this.state(auth, BigInt(conversation.id));
   }
 
   async state(auth: ResolvedSession, channelId: bigint): Promise<EncryptedGroupState> {
-    this.requireOn();
+    this.requireOn(auth);
     await this.chat(channelId, auth.userId);
     const [group] = await this.db
       .select({ epoch: e2eeGroups.epoch })
@@ -147,13 +182,18 @@ export class E2eeChatService {
     };
   }
 
-  /** The creator sets the group up: one welcome per device it added. First one in wins. */
+  /**
+   * The creator sets the group up: one welcome per device it added. First one in wins, unless it
+   * replaces a group that someone's new phone can't get into. The people stay the same, and every
+   * device checks for itself who is in the new one.
+   */
   async init(
     auth: ResolvedSession,
     channelId: bigint,
     welcomes: { deviceId: string; welcome: string }[],
+    replace = false,
   ): Promise<void> {
-    this.requireOn();
+    this.requireOn(auth);
     const me = await this.e2ee.approvedCaller(auth);
     await this.enforce(Limits.e2eeCommit, me.id.toString());
     const { recipients, permissions } = await this.chat(channelId, auth.userId);
@@ -180,7 +220,29 @@ export class E2eeChatService {
         .values({ channelId, epoch: 1 })
         .onConflictDoNothing()
         .returning({ channelId: e2eeGroups.channelId });
-      if (made.length === 0) throw conflict("CONFLICT", "This chat is already set up.");
+      if (made.length === 0) {
+        if (!replace) throw conflict("CONFLICT", "This chat is already set up.");
+        await tx
+          .select({ epoch: e2eeGroups.epoch })
+          .from(e2eeGroups)
+          .where(eq(e2eeGroups.channelId, channelId))
+          .for("update");
+        await tx.delete(e2eeGroupDevices).where(eq(e2eeGroupDevices.channelId, channelId));
+        await tx
+          .update(e2eeGroups)
+          .set({ epoch: 1, updatedAt: new Date() })
+          .where(eq(e2eeGroups.channelId, channelId));
+        // Welcomes to the group this one replaces would only lead nowhere.
+        const gone = await tx
+          .select({ id: e2eeMessages.id })
+          .from(e2eeMessages)
+          .where(and(eq(e2eeMessages.channelId, channelId), eq(e2eeMessages.kind, "welcome")));
+        if (gone.length > 0) {
+          const ids = gone.map((g) => g.id);
+          await tx.delete(e2eeDeliveries).where(inArray(e2eeDeliveries.messageId, ids));
+          await tx.delete(e2eeMessages).where(inArray(e2eeMessages.id, ids));
+        }
+      }
       await tx
         .insert(e2eeGroupDevices)
         .values([
@@ -206,12 +268,12 @@ export class E2eeChatService {
     channelId: bigint,
     body: { epoch: number; ciphertext: string; frankingCommitment: string },
   ): Promise<EncryptedSent> {
-    this.requireOn();
+    this.requireOn(auth);
     const me = await this.e2ee.approvedCaller(auth);
     await this.enforce(Limits.e2eeSend, me.id.toString());
-    const { permissions } = await this.chat(channelId, auth.userId);
+    const { permissions, recipients } = await this.chat(channelId, auth.userId);
     this.canSend(permissions);
-    const to = await this.others(channelId, me.id);
+    const to = await this.others(channelId, me.id, recipients);
 
     const id = this.deps.ids.next();
     const commitment = bytes(body.frankingCommitment);
@@ -224,6 +286,7 @@ export class E2eeChatService {
         .from(e2eeGroups)
         .where(eq(e2eeGroups.channelId, channelId))
         .for("update");
+      await this.refuseBehind(tx, channelId, me.id);
       if (!group || group.epoch !== body.epoch) throw stale();
       await tx.insert(e2eeMessages).values({
         id,
@@ -266,15 +329,16 @@ export class E2eeChatService {
     channelId: bigint,
     body: { epoch: number; commit: string },
   ): Promise<EncryptedSent> {
-    this.requireOn();
+    this.requireOn(auth);
     const me = await this.e2ee.approvedCaller(auth);
     await this.enforce(Limits.e2eeCommit, me.id.toString());
-    await this.chat(channelId, auth.userId);
-    const to = await this.others(channelId, me.id);
+    const { recipients } = await this.chat(channelId, auth.userId);
+    const to = await this.others(channelId, me.id, recipients);
 
     const id = this.deps.ids.next();
     const createdAt = new Date();
     await this.db.transaction(async (tx) => {
+      await this.refuseBehind(tx, channelId, me.id);
       const moved = await tx
         .update(e2eeGroups)
         .set({ epoch: sql`${e2eeGroups.epoch} + 1`, updatedAt: createdAt })
@@ -304,7 +368,7 @@ export class E2eeChatService {
 
   /** What's waiting for this device, oldest first. */
   async inbox(auth: ResolvedSession): Promise<EncryptedInbox> {
-    this.requireOn();
+    this.requireOn(auth);
     const me = await this.e2ee.approvedCaller(auth);
     const rows = await this.db
       .select({ m: e2eeMessages })
@@ -328,7 +392,7 @@ export class E2eeChatService {
 
   /** This device has them now. Ciphertext nobody is waiting for any more is deleted. */
   async ack(auth: ResolvedSession, ids: string[]): Promise<void> {
-    this.requireOn();
+    this.requireOn(auth);
     const me = await this.e2ee.approvedCaller(auth);
     const list = ids.map(BigInt);
     await this.db.transaction(async (tx) => {
@@ -368,7 +432,7 @@ export class E2eeChatService {
       details?: string;
     },
   ): Promise<void> {
-    this.requireOn();
+    this.requireOn(auth);
     await this.enforce(Limits.e2eeReport, auth.userId.toString());
     const { recipients } = await this.chat(channelId, auth.userId);
     const sender = BigInt(body.senderUserId);

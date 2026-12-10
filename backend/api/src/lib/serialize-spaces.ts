@@ -10,6 +10,7 @@ import type {
 } from "@realm/contracts";
 import { serializePermissions } from "@realm/contracts";
 import { schema } from "@realm/db";
+import { isAlive } from "./message-alive";
 import { mediaUrl } from "./serialize";
 
 type CommunityRow = typeof schema.communities.$inferSelect;
@@ -166,7 +167,7 @@ export function toMessage(
           id: replyTo.row.id.toString(),
           author: toUserSummary(replyTo.author),
           content:
-            replyTo.row.deletedAt || replyHidden
+            !isAlive(replyTo.row) || replyHidden
               ? null
               : (replyTo.row.content?.slice(0, 200) ?? null),
         }
@@ -186,6 +187,7 @@ export function toMessage(
     hidden,
     editedAt: m.editedAt?.toISOString() ?? null,
     createdAt: m.createdAt.toISOString(),
+    expiresAt: m.expiresAt?.toISOString() ?? null,
     nonce: m.nonce,
     viewLimit: m.viewLimit ?? null,
     viewsLeft: null,

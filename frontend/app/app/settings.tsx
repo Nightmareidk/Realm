@@ -3,6 +3,7 @@ import * as Linking from "expo-linking";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { openPrivacy } from "@/ai-consent";
 import { alert } from "@/alert";
 import { useApi } from "@/data";
 import { Icon } from "@/icon";
@@ -329,6 +330,20 @@ export default function Settings() {
           title="Ask Realm"
           line="Quick answers to basic questions"
           onPress={() => router.push("/help")}
+        />
+
+        <Text style={s.heading}>About</Text>
+        <NavRow
+          icon="ShieldCheck"
+          title="Privacy policy"
+          line="What Realm collects, and who sees it"
+          onPress={() => openPrivacy()}
+        />
+        <NavRow
+          icon="Article"
+          title="Terms"
+          line="The rules for using Realm"
+          onPress={() => openPrivacy("/terms")}
         />
 
         <View style={s.signOut}>

@@ -17,6 +17,7 @@ import { type ReactNode, useEffect } from "react";
 import { View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { Warnings } from "@/ban";
 import { CrashScreen } from "@/crash";
 import { useWide } from "@/layout";
 import { PushTaps } from "@/push-taps";
@@ -60,6 +61,7 @@ export default function RootLayout() {
             <SheetProvider>
               <StatusBar style="light" />
               <PushTaps />
+              <Warnings />
               <TourProvider>
                 <SessionGate>
                   <Stack

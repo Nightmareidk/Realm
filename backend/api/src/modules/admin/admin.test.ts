@@ -1,4 +1,5 @@
 import { eq, schema } from "@realm/db";
+import { hotp, newTotpSecret, seal } from "@realm/server-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   browser,
@@ -7,6 +8,9 @@ import {
   sessionCookie,
   type TestContext,
 } from "../../test/helpers";
+
+import { AccountService } from "../account/service";
+import { BanService } from "./bans";
 
 let t: TestContext;
 beforeAll(async () => {
@@ -39,10 +43,11 @@ const call = (cookie: string | undefined, method: Method, url: string, payload?:
     headers: browser(cookie),
     ...(payload === undefined ? {} : { payload: payload as object }),
   });
-const makeStaff = (id: string, role: "admin" | "moderator") =>
+const SECRET = newTotpSecret();
+const makeStaff = (id: string, role: "owner" | "admin" | "moderator" | "support") =>
   t.deps.db
     .update(schema.users)
-    .set({ staffRole: role })
+    .set({ staffRole: role, mfaSecret: seal(t.deps.config.REALM_SECRET, SECRET) })
     .where(eq(schema.users.id, BigInt(id)));
 
 describe("famous names", () => {
@@ -108,26 +113,216 @@ describe("admin", () => {
     ).toBe(true);
   });
 
-  it("suspends with a reason, and never lets staff lock themselves out", async () => {
-    const mod = await person();
-    const troll = await person();
-    await makeStaff(mod.id, "moderator");
-    const noReason = await call(mod.cookie, "PATCH", `/admin/users/${troll.id}`, {
-      status: "suspended",
+  it("needs two-step sign-in, and shows each role only its own part", async () => {
+    const [support, mod, admin, owner] = await Promise.all([
+      person(),
+      person(),
+      person(),
+      person(),
+    ]);
+    await t.deps.db
+      .update(schema.users)
+      .set({ staffRole: "owner" })
+      .where(eq(schema.users.id, BigInt(owner.id)));
+    const locked = await call(owner.cookie, "GET", "/admin/users");
+    expect(locked.json().error.code).toBe("STAFF_TWO_STEP");
+    expect((await call(owner.cookie, "GET", "/admin/me")).json()).toEqual({
+      role: "owner",
+      twoStep: false,
     });
+
+    await makeStaff(support.id, "support");
+    await makeStaff(mod.id, "moderator");
+    await makeStaff(admin.id, "admin");
+    await makeStaff(owner.id, "owner");
+    const code = async (who: { cookie: string }, url: string) =>
+      (await call(who.cookie, "GET", url)).statusCode;
+    expect(await code(support, "/admin/users")).toBe(200);
+    expect(await code(support, "/admin/reports")).toBe(404);
+    expect(await code(mod, "/admin/reports")).toBe(200);
+    expect(await code(mod, "/admin/appeals")).toBe(404);
+    expect(await code(admin, "/admin/appeals")).toBe(200);
+
+    // Support sees a hidden address; moderators none; admins all of it.
+    const email = async (who: { cookie: string }) =>
+      (await call(who.cookie, "GET", `/admin/users/${support.id}`)).json().account.email;
+    expect(await email(support)).toMatch(/^.\*\*\*@/);
+    expect(await email(mod)).toBeNull();
+    expect(await email(admin)).toContain("@");
+
+    // Only the owner picks staff, and nobody acts on their own level or above.
+    const give = (by: { cookie: string }, to: string, staff: string | null) =>
+      call(by.cookie, "PATCH", `/admin/users/${to}`, { staff, reason: "testing roles" });
+    expect((await give(admin, support.id, "admin")).statusCode).toBe(403);
+    expect((await give(owner, owner.id, null)).statusCode).toBe(403);
+    expect((await give(owner, support.id, "owner")).statusCode).toBe(400);
+    expect((await give(owner, support.id, "moderator")).statusCode).toBe(200);
+    const ban = { rule: "spam", days: 1, reason: "testing roles" };
+    for (const [by, to] of [
+      [mod, support],
+      [admin, owner],
+      [owner, owner],
+    ] as const) {
+      const res = await call(by.cookie, "POST", `/admin/users/${to.id}/ban`, ban);
+      expect(res.statusCode).toBe(403);
+    }
+  });
+
+  const signIn = (login: string) =>
+    t.app.inject({
+      method: "POST",
+      url: "/v1/auth/login",
+      headers: browser(),
+      payload: { login, password: newAccount().password },
+      remoteAddress: `10.91.0.${++ip % 250}`,
+    });
+
+  it("bans for a while or for good, hides the account, and hears an appeal once", async () => {
+    const [mod, admin, troll] = await Promise.all([person(), person(), person()]);
+    await makeStaff(mod.id, "moderator");
+    await makeStaff(admin.id, "admin");
+    const url = `/admin/users/${troll.id}`;
+    const body = { rule: "harassment", days: 7, message: "Leave people alone.", reason: "Reports" };
+
+    const noReason = await call(mod.cookie, "POST", `${url}/ban`, { rule: "spam", days: 1 });
     expect(noReason.statusCode).toBe(400);
-    const done = await call(mod.cookie, "PATCH", `/admin/users/${troll.id}`, {
-      status: "suspended",
+    // For good is an admin's call.
+    expect((await call(mod.cookie, "POST", `${url}/ban`, { ...body, days: null })).statusCode).toBe(
+      403,
+    );
+    expect((await call(mod.cookie, "POST", `${url}/ban`, body)).statusCode).toBe(204);
+    expect((await call(troll.cookie, "GET", "/users/@me")).statusCode).toBe(401);
+    expect((await call(mod.cookie, "GET", `/users/${troll.username}/profile`)).statusCode).toBe(
+      404,
+    );
+    // A moderator can't end it, or shorten an admin's.
+    expect((await call(mod.cookie, "POST", `${url}/unban`, { reason: "oops" })).statusCode).toBe(
+      404,
+    );
+    expect((await call(mod.cookie, "POST", `${url}/ban`, body)).statusCode).toBe(403);
+
+    const refused = (await signIn(troll.username)).json().error;
+    expect(refused.code).toBe("ACCOUNT_SUSPENDED");
+    const { ban } = refused.details;
+    expect(ban).toMatchObject({ rule: "Harassment or bullying", message: "Leave people alone." });
+    expect(Date.parse(ban.until)).toBeGreaterThan(Date.now() + 6.9 * 86_400_000);
+    // Never what staff wrote for themselves.
+    expect(JSON.stringify(refused)).not.toContain("Reports");
+    // A wrong password learns nothing.
+    const wrong = await t.app.inject({
+      method: "POST",
+      url: "/v1/auth/login",
+      headers: browser(),
+      payload: { login: troll.username, password: "not-their-password-1" },
+      remoteAddress: "10.91.1.1",
+    });
+    expect(wrong.json().error.code).toBe("INVALID_CREDENTIALS");
+
+    const appeal = (token: string) =>
+      call(undefined, "POST", "/auth/appeal", { token, text: "It wasn't me, honestly." });
+    expect((await appeal(ban.appealToken)).statusCode).toBe(204);
+    expect((await appeal(ban.appealToken)).statusCode).toBe(400);
+    const again = (await signIn(troll.username)).json().error.details.ban;
+    expect(again).toMatchObject({ appeal: "pending", appealToken: null });
+
+    const waiting = (await call(admin.cookie, "GET", "/admin/appeals")).json().items;
+    const mine = waiting.find((a: { user: { id: string } }) => a.user.id === troll.id);
+    const answer = () =>
+      call(admin.cookie, "POST", `/admin/appeals/${mine.action.id}`, {
+        accept: true,
+        reason: "Fair enough",
+      });
+    expect((await answer()).statusCode).toBe(204);
+    expect((await answer()).statusCode).toBe(400);
+    expect((await signIn(troll.username)).statusCode).toBe(200);
+
+    const history = (await call(admin.cookie, "GET", url)).json().history;
+    expect(history.map((h: { kind: string }) => h.kind)).toEqual(["unban", "ban"]);
+  });
+
+  it("ends a ban by itself when its time is up", async () => {
+    const [admin, troll] = await Promise.all([person(), person()]);
+    await makeStaff(admin.id, "admin");
+    await call(admin.cookie, "POST", `/admin/users/${troll.id}/ban`, {
+      rule: "spam",
+      days: 1,
       reason: "Spam",
     });
-    expect(done.json()).toMatchObject({ status: "suspended" });
-    // Signed out at once.
-    expect((await call(troll.cookie, "GET", "/users/@me")).statusCode).toBe(401);
-    const self = await call(mod.cookie, "PATCH", `/admin/users/${mod.id}`, {
-      status: "suspended",
-      reason: "oops",
+    const bans = new BanService(t.deps);
+    expect(await bans.sweep(new Date(Date.now() + 2 * 86_400_000))).toBe(1);
+    expect((await signIn(troll.username)).statusCode).toBe(200);
+  });
+
+  it("shows a warning once", async () => {
+    const [mod, noor] = await Promise.all([person(), person()]);
+    await makeStaff(mod.id, "moderator");
+    await call(mod.cookie, "POST", `/admin/users/${noor.id}/warn`, {
+      rule: "spam",
+      reason: "First time",
     });
-    expect(self.statusCode).toBe(403);
+    const unseen = async () =>
+      (await call(noor.cookie, "GET", "/users/@me/warnings")).json().items as { id: string }[];
+    const [w] = await unseen();
+    expect(w).toMatchObject({ rule: "Spam" });
+    // Someone else can't dismiss it.
+    await call(mod.cookie, "POST", `/users/@me/warnings/${w?.id}/seen`);
+    expect(await unseen()).toHaveLength(1);
+    await call(noor.cookie, "POST", `/users/@me/warnings/${w?.id}/seen`);
+    expect(await unseen()).toHaveLength(0);
+  });
+
+  it("wipes only for the owner, with the username and a fresh code, 30 days later", async () => {
+    const [owner, admin, troll, fan] = await Promise.all([person(), person(), person(), person()]);
+    await makeStaff(owner.id, "owner");
+    await makeStaff(admin.id, "admin");
+    const url = `/admin/users/${troll.id}`;
+    const code = () => hotp(SECRET, Math.floor(Date.now() / 30_000));
+    const wipe = (who: { cookie: string }, username: string, c: string) =>
+      call(who.cookie, "POST", `${url}/wipe`, { username, code: c, reason: "Scam account" });
+    expect((await wipe(admin, troll.username, code())).statusCode).toBe(404);
+    expect((await wipe(owner, fan.username, code())).statusCode).toBe(400);
+    expect((await wipe(owner, troll.username, "000000")).statusCode).toBe(401);
+    expect((await wipe(owner, troll.username, code())).statusCode).toBe(204);
+
+    const deleted = async () => {
+      const [u] = await t.deps.db
+        .select({ status: schema.users.status })
+        .from(schema.users)
+        .where(eq(schema.users.id, BigInt(troll.id)));
+      return u?.status;
+    };
+    const account = new AccountService(t.deps);
+    // Not yet, and signing in doesn't undo it.
+    await account.sweepDeletions();
+    expect((await signIn(troll.username)).json().error.code).toBe("ACCOUNT_SUSPENDED");
+    expect(await deleted()).toBe("suspended");
+    // Only the owner can let them off.
+    expect((await call(admin.cookie, "POST", `${url}/unban`, { reason: "oops" })).statusCode).toBe(
+      403,
+    );
+    await account.sweepDeletions(new Date(Date.now() + 31 * 86_400_000));
+    expect(await deleted()).toBe("deleted");
+  });
+
+  it("takes a reported post down and bans whoever posted it", async () => {
+    const [mod, troll, noor] = await Promise.all([person(), person(), person()]);
+    await makeStaff(mod.id, "moderator");
+    await call(noor.cookie, "POST", "/reports", {
+      targetType: "user",
+      targetId: troll.id,
+      reason: "spam",
+    });
+    const open = (await call(mod.cookie, "GET", "/admin/reports")).json().items;
+    const report = open.find((r: { targetId: string }) => r.targetId === troll.id);
+    expect(report).toBeTruthy();
+    const res = await call(mod.cookie, "POST", `/admin/reports/${report.id}`, {
+      action: "ban",
+      rule: "spam",
+      days: 7,
+      reason: "Spam again",
+    });
+    expect(res.statusCode, res.body).toBe(204);
+    expect((await signIn(troll.username)).json().error.code).toBe("ACCOUNT_SUSPENDED");
   });
 });
 

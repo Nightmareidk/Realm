@@ -104,10 +104,16 @@ export default function PrivacyPage() {
           settings: a private profile shows them only to the followers you approve.
         </li>
         <li>
-          Messages are seen by the people in that conversation.{" "}
-          <strong>They are not end-to-end encrypted yet</strong>: Realm's servers can read them. The
-          same is true of Rooms in Spaces, calls, posts and profiles. That is also what lets
-          moderators act on reports.
+          Messages are seen by the people in that conversation. If one of them reports a message,
+          Realm's safety team sees that message; nothing in Realm lets staff open a conversation.
+          Messages are kept on Realm's servers and <strong>are not end-to-end encrypted</strong>,
+          unless the chat itself says so. The same is true of Rooms in Spaces, calls, posts and
+          profiles.
+        </li>
+        <li>
+          With disappearing messages on, new messages are deleted from Realm's servers, with their
+          photos and files, within about a minute of their time being up. A message somebody
+          reported is kept until the report has been looked at.
         </li>
         <li>
           A Space's moderators see what is reported in their Space, never who reported it. Serious
@@ -120,11 +126,9 @@ export default function PrivacyPage() {
       <p>Each one only handles what it needs for its job, and none may use it for anything else:</p>
       <ul>
         <li>
-          <strong>Oracle Cloud</strong> hosts Realm's server, including the voice and video server.
-          Calls pass through it live and aren't stored.
-        </li>
-        <li>
-          <strong>Neon</strong> holds Realm's database (accounts, posts, messages).
+          <strong>Oracle Cloud</strong> hosts Realm's server and its database (accounts, posts,
+          messages), including the voice and video server. Calls pass through it live and aren't
+          stored.
         </li>
         <li>
           <strong>Cloudflare</strong> stores the photos, videos, voice messages and files you send
@@ -158,12 +162,16 @@ export default function PrivacyPage() {
       </ul>
 
       <h2 id="message-helper">The message helper</h2>
-      <p>Realm has a message helper that writes or rewords a message for you.</p>
+      <p>
+        Realm has a message helper that writes or rewords a message for you. Before you use it the
+        first time, the app says what is sent and asks for your permission. You can turn it off
+        again under Details in the helper.
+      </p>
       <ul>
         <li>
           <strong>What goes to the AI service:</strong> only the text that you type into the message
           helper. The Realm server sends this text to the API of Groq, the provider of the helper
-          (model llama-3.3-70b-versatile), and shows you the answer with the label &quot;AI
+          (model openai/gpt-oss-120b), and shows you the answer with the label &quot;AI
           answer&quot;.
         </li>
         <li>
@@ -180,7 +188,10 @@ export default function PrivacyPage() {
         text leaves Realm and goes to Groq. Groq handles the text under its own terms and privacy
         policy.
       </p>
-      <p>You can send at most 20 messages a day to the helper.</p>
+      <p>
+        You can send at most 20 messages a day to the helper. If you report an answer, that answer
+        and the reason you give are sent to the people running Realm and kept for 90 days.
+      </p>
 
       <h2 id="location">Location</h2>
       <p>

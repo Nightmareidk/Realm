@@ -26,13 +26,14 @@ import {
   type TextInputKeyPressEventData,
   View,
 } from "react-native";
+import { useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { alert } from "@/alert";
 import { chatAccent } from "@/chat/colour";
+import { canDisappear, DisappearPill, SwipeUp, useDisappearing } from "@/chat/disappearing";
 import { bodyOf, MessageRow, QUICK_REACTIONS, timeOf } from "@/chat/message-row";
 import { PhotoSend } from "@/chat/photo-send";
 import { PhotoViewer } from "@/chat/photo-viewer";
-import { asMessage, e2ee, syncE2ee, useE2eeStatus } from "@/e2ee";
+import { asMessage, dropExpired, e2ee, syncE2ee, useE2eeStatus } from "@/e2ee";
 import { Icon } from "@/icon";
 import { leave } from "@/leave";
 import { live, useLiveEvent, useLiveStatus } from "@/live";
@@ -60,9 +61,8 @@ const SECURE_WAIT: Record<string, string> = {
   starting: "Getting this device ready for encrypted chats…",
   none: "This chat is end-to-end encrypted. It opens once you're back online.",
   off: "Encrypted chats are switched off on this server.",
-  "needs-approval":
-    "This chat is end-to-end encrypted. Confirm this device from your first one to read it here.",
-  unavailable: "This chat is end-to-end encrypted, and this device can't open it.",
+  "needs-approval": "This chat is end-to-end encrypted, and was set up on another phone.",
+  unavailable: "This chat is end-to-end encrypted, and was set up on another phone.",
 };
 
 /** A short id for an outgoing message, so its echo can be matched. */
@@ -182,6 +182,11 @@ export default function Chat() {
   const status = useLiveStatus();
   const sheet = useSheet();
   const safety = useSafety();
+  /** The list is resting on its newest message, so a swipe up means the timer, not scrolling. */
+  const atNewest = useSharedValue(true);
+  const setTimer = useDisappearing(conv, setConv);
+  /** How long a new message lasts here, for one sent in an encrypted chat (the phones do it). */
+  const lasts = conv?.disappearAfter ?? null;
 
   const load = useCallback(async () => {
     if (secure) {
@@ -260,6 +265,19 @@ export default function Chat() {
     }, [secure, secureReady, themId]),
   );
 
+  // A new phone isn't in its old encrypted chats yet: opening one lets it back in.
+  useEffect(() => {
+    if (!secure || !secureReady || !themId) return;
+    const client = e2ee.client;
+    if (!client) return;
+    client
+      .isIn(id)
+      .then((inIt) => (inIt ? null : client.openDm(themId)))
+      .catch(() => {
+        // Sending says what's wrong, in words, if it still is.
+      });
+  }, [secure, secureReady, themId, id]);
+
   // An encrypted chat changed on this device (a message arrived, or one of yours went out).
   useEffect(() => {
     if (!secure) return;
@@ -279,7 +297,8 @@ export default function Chat() {
       })
       .catch(() => {});
   }, [id, kind, knownDm, secure]);
-  useEffect(loadConv, [loadConv]);
+  // (Coming back from the chat's settings too.)
+  useFocusEffect(loadConv);
   // Accepted (by them, or by you elsewhere): it's an ordinary chat now.
   useLiveEvent("CHANNEL_UPDATE", (c) => {
     if (c.id === id) loadConv();
@@ -300,6 +319,21 @@ export default function Chat() {
       };
     }, [load, status, secure]),
   );
+
+  // Disappearing messages leave the screen when their time is up (the server deletes its copy).
+  const anyGoing = messages?.some((m) => m.expiresAt) ?? false;
+  useEffect(() => {
+    if (!anyGoing) return;
+    const drop = () => {
+      const now = Date.now();
+      const gone = (m: Message) => Boolean(m.expiresAt && Date.parse(m.expiresAt) <= now);
+      setMessages((list) => (list?.some(gone) ? list.filter((m) => !gone(m)) : list));
+      if (secure) dropExpired();
+    };
+    drop();
+    const t = setInterval(drop, 5_000);
+    return () => clearInterval(t);
+  }, [anyGoing, secure]);
 
   /** Put a message in its place: newest first, its outgoing copy taken away. */
   const upsert = useCallback((m: Message) => {
@@ -412,7 +446,7 @@ export default function Chat() {
           const client = e2ee.client;
           if (!client) throw new E2eeNotice("not-ready", SECURE_WAIT[secureStatus] ?? "");
           // The same id on a retry, so they never see it twice.
-          await client.sendText(id, o.content, o.replyTo?.nonce ?? undefined, o.nonce);
+          await client.sendText(id, o.content, o.replyTo?.nonce ?? undefined, o.nonce, lasts);
         } catch (err) {
           setOutgoing((all) =>
             all.map((x) =>
@@ -457,7 +491,7 @@ export default function Chat() {
         );
       }
     },
-    [id, upsert, secure, secureStatus],
+    [id, upsert, secure, secureStatus, lasts],
   );
 
   async function send() {
@@ -826,11 +860,7 @@ export default function Chat() {
           pointerEvents="none"
         />
       ) : null}
-      {isDm && conv ? (
-        <ChatHeader conv={conv} meId={meId} onChange={setConv} />
-      ) : (
-        <TopBar title={title ?? "Chat"} />
-      )}
+      {isDm && conv ? <ChatHeader conv={conv} meId={meId} /> : <TopBar title={title ?? "Chat"} />}
       {isDm && secure && secureReady ? (
         // Said only when it's true: an encrypted chat, opened by this device with its own keys.
         <Pressable
@@ -865,50 +895,65 @@ export default function Chat() {
             </View>
           )}
         </Pressable>
-      ) : isDm && !secure ? (
-        <View style={s.notice}>
-          <Text style={s.noticeText}>Not end-to-end encrypted yet</Text>
-        </View>
+      ) : null}
+      {isDm && conv?.disappearAfter ? (
+        <DisappearPill seconds={conv.disappearAfter} onPress={setTimer} />
       ) : null}
       <KeyboardAvoidingView behavior="padding" style={s.fill}>
         {!messages ? (
           <Loading shape="chat" />
         ) : (
-          <FlatList
-            inverted
-            data={rows}
-            keyExtractor={(r) => (r.kind === "message" ? r.m.id : `out-${r.o.nonce}`)}
-            contentContainerStyle={s.list}
-            keyboardShouldPersistTaps="handled"
-            renderItem={({ item, index }) => {
-              if (item.kind === "outgoing") {
+          <SwipeUp
+            enabled={isDm && canDisappear(conv)}
+            on={Boolean(conv?.disappearAfter)}
+            atNewest={atNewest}
+            onOpen={setTimer}
+          >
+            <FlatList
+              inverted
+              // Nothing of the system's own at the newest end: the swipe up lives there.
+              bounces={false}
+              overScrollMode="never"
+              scrollEventThrottle={16}
+              onScroll={(e) => {
+                atNewest.value = e.nativeEvent.contentOffset.y <= 2;
+              }}
+              data={rows}
+              keyExtractor={(r) => (r.kind === "message" ? r.m.id : `out-${r.o.nonce}`)}
+              contentContainerStyle={s.list}
+              keyboardShouldPersistTaps="handled"
+              renderItem={({ item, index }) => {
+                if (item.kind === "outgoing") {
+                  return (
+                    <OutgoingRow o={item.o} accent={accent} onAccent={onAccent} onRetry={deliver} />
+                  );
+                }
+                const m = item.m;
+                const above = rows[index + 1];
+                const sameRun = above?.kind === "message" && above.m.author.id === m.author.id;
                 return (
-                  <OutgoingRow o={item.o} accent={accent} onAccent={onAccent} onRetry={deliver} />
+                  <MessageRow
+                    m={m}
+                    mine={m.author.id === meId}
+                    showName={kind !== "dm" && !sameRun}
+                    status={m.id === statusId ? delivery : null}
+                    accent={accent}
+                    accent2={accent2}
+                    onAccent={onAccent}
+                    onReply={reply}
+                    onReact={react}
+                    onMenu={menu}
+                    onOpenPhoto={openPhoto}
+                  />
                 );
+              }}
+              ListEmptyComponent={
+                <Text style={s.empty}>
+                  {problem ?? (secure && !secureReady ? "" : "No messages yet. Say hi.")}
+                </Text>
               }
-              const m = item.m;
-              const above = rows[index + 1];
-              const sameRun = above?.kind === "message" && above.m.author.id === m.author.id;
-              return (
-                <MessageRow
-                  m={m}
-                  mine={m.author.id === meId}
-                  showName={kind !== "dm" && !sameRun}
-                  status={m.id === statusId ? delivery : null}
-                  accent={accent}
-                  accent2={accent2}
-                  onAccent={onAccent}
-                  onReply={reply}
-                  onReact={react}
-                  onMenu={menu}
-                  onOpenPhoto={openPhoto}
-                />
-              );
-            }}
-            ListEmptyComponent={
-              <Text style={s.empty}>{problem ?? "No messages yet. Say hi."}</Text>
-            }
-          />
+            />
+          </SwipeUp>
         )}
         {typers.length ? (
           <Text style={s.typing} accessibilityLiveRegion="polite" numberOfLines={1}>
@@ -931,6 +976,22 @@ export default function Chat() {
               else router.replace("/inbox");
             }}
           />
+        ) : secure && (secureStatus === "needs-approval" || secureStatus === "unavailable") ? (
+          <View
+            style={{
+              gap: 14,
+              paddingHorizontal: 16,
+              paddingTop: 12,
+              paddingBottom: insets.bottom + 16,
+            }}
+          >
+            <Text style={s.awaiting}>{SECURE_WAIT[secureStatus]}</Text>
+            <Pill
+              size="md"
+              label="Use encrypted chats on this phone"
+              onPress={() => router.push("/encrypted")}
+            />
+          </View>
         ) : secure && !secureReady ? (
           <Text style={[s.awaiting, { padding: 16, paddingBottom: insets.bottom + 16 }]}>
             {SECURE_WAIT[secureStatus]}
@@ -1083,19 +1144,10 @@ export default function Chat() {
  * A conversation's header: who it's with (their picture, name and badge), and whether they're
  * around right now; tap it for their profile. Groups show their name and how many are in it.
  */
-function ChatHeader({
-  conv,
-  meId,
-  onChange,
-}: {
-  conv: Conversation;
-  meId: string | null;
-  onChange: (c: Conversation) => void;
-}) {
+function ChatHeader({ conv, meId }: { conv: Conversation; meId: string | null }) {
   const { t } = useTheme();
   const s = useStyles(make);
   const router = useRouter();
-  const sheet = useSheet();
   const insets = useSafeAreaInsets();
   const others = conv.recipients.filter((r) => r.id !== meId);
   const one = conv.type === "dm" ? others[0] : undefined;
@@ -1148,58 +1200,9 @@ function ChatHeader({
         </View>
       </Pressable>
       <Pressable
-        onPress={() => {
-          const colours = () =>
-            sheet({
-              title: "Chat colour",
-              line: "Everyone in this chat sees it.",
-              actions: [
-                {
-                  label: conv.colour ? "Automatic" : "Automatic (now)",
-                  icon: "Sparkle",
-                  onPress: () => setColour(null),
-                },
-                ...THEME_ORDER.map((c) => ({
-                  label: conv.colour === c ? `${themes[c].name} (now)` : themes[c].name,
-                  icon: "Palette" as const,
-                  onPress: () => setColour(c),
-                })),
-              ],
-            });
-          const setColour = async (colour: Conversation["colour"]) => {
-            try {
-              onChange(
-                await api<Conversation>(`/users/@me/channels/${conv.id}`, {
-                  method: "PATCH",
-                  body: { colour },
-                }),
-              );
-            } catch (err) {
-              alert("Colour not changed", err instanceof ApiError ? err.message : "Try again.");
-            }
-          };
-          sheet({
-            title: name,
-            actions: [
-              { label: "Chat colour", icon: "Palette", onPress: colours },
-              ...(one
-                ? [
-                    {
-                      label: "See their profile",
-                      icon: "Eye" as const,
-                      onPress: () =>
-                        router.push({
-                          pathname: "/user/[username]",
-                          params: { username: one.username },
-                        }),
-                    },
-                  ]
-                : []),
-            ],
-          });
-        }}
+        onPress={() => router.push({ pathname: "/chat/settings", params: { id: conv.id } })}
         accessibilityRole="button"
-        accessibilityLabel="Chat options: colour and profile"
+        accessibilityLabel="Chat settings: encryption, disappearing messages and colour"
         style={s.headIcon}
       >
         <Icon name="DotsThreeBold" size={22} color={t.colors.text} />

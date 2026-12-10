@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/features/app/app-shell";
+import { Warnings } from "@/features/app/warnings";
 import { safeNext } from "@/lib/api";
 import { getViewer } from "@/lib/viewer";
 
@@ -20,5 +21,10 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
     const here = safeNext((await headers()).get("x-realm-path"));
     redirect(`/login?next=${encodeURIComponent(here)}`);
   }
-  return <AppShell viewer={viewer}>{children}</AppShell>;
+  return (
+    <AppShell viewer={viewer}>
+      {children}
+      <Warnings />
+    </AppShell>
+  );
 }

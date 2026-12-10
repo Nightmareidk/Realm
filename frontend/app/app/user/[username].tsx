@@ -7,8 +7,7 @@ export default function UserProfile() {
   const { username } = useLocalSearchParams<{ username: string }>();
   return (
     <AppScreen max={935}>
-      <TopBar title={`@${username}`} />
-      <ProfileView username={username} top={null} />
+      <ProfileView username={username} top={<TopBar bare title={`@${username}`} />} />
     </AppScreen>
   );
 }

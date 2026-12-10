@@ -18,11 +18,11 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
 } from "react-native";
+import Animated, { ReduceMotion, useAnimatedStyle, withTiming } from "react-native-reanimated";
 import { alert } from "@/alert";
 import { PhotoEditor } from "@/create/edit-photo";
 import { Stage } from "@/create/stage";
@@ -41,6 +41,7 @@ import { opensOn } from "@/social/capsule";
 import { asQuoted, QuotedCard } from "@/social/quoted";
 import { AppScreen, TopBar } from "@/social/screen";
 import { type NativeTheme, useStyles, useTheme } from "@/theme";
+import { Toggle } from "@/toggle";
 import { Pill } from "@/ui";
 import { canTrim } from "@/video-trim";
 
@@ -586,12 +587,13 @@ export default function Create() {
             size="md"
             label={sealing ? "Seal" : "Share"}
             pending={Boolean(status)}
-            pendingLabel={status ?? "Sharing"}
+            pendingLabel="Sharing"
             onPress={() => void share()}
             style={!ready && !status ? s.off : undefined}
           />
         }
       />
+      {status ? <Progress text={status} /> : null}
       <KeyboardAvoidingView behavior="padding" style={s.fill}>
         <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled">
           {quoteId ? (
@@ -668,7 +670,10 @@ export default function Create() {
               ) : null}
             </View>
           ) : null}
-          <HScroll showsHorizontalScrollIndicator={false} contentContainerStyle={s.picked}>
+          <HScroll
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={[s.picked, !picked.length && s.pickedEmpty]}
+          >
             {picked.map((a, i) => (
               <View key={a.uri} style={s.thumb}>
                 {/* Choosing the photo and removing it are side by side, never nested. */}
@@ -709,139 +714,303 @@ export default function Create() {
                 <Pressable
                   onPress={() => pick("library")}
                   accessibilityRole="button"
-                  style={[s.thumb, s.add]}
+                  style={({ pressed }) => [
+                    s.thumb,
+                    s.add,
+                    !picked.length && s.addWide,
+                    pressed && s.pressed,
+                  ]}
                 >
-                  <Icon
-                    name={mode === "clip" ? "VideoCamera" : "Image"}
-                    size={28}
-                    color={t.colors.text}
-                  />
-                  <Text style={s.addText}>
-                    {mode === "clip"
-                      ? "Pick a video"
-                      : mode === "story"
-                        ? "Photo or video"
-                        : "Photos or videos"}
-                  </Text>
+                  <View style={s.addIcon}>
+                    <Icon
+                      name={mode === "clip" ? "VideoCamera" : "Image"}
+                      size={22}
+                      color={accent}
+                    />
+                  </View>
+                  <Text style={s.addText}>{mode === "clip" ? "Pick a video" : "Gallery"}</Text>
                 </Pressable>
                 <Pressable
                   onPress={() => pick("camera")}
                   accessibilityRole="button"
-                  style={[s.thumb, s.add]}
+                  style={({ pressed }) => [
+                    s.thumb,
+                    s.add,
+                    !picked.length && s.addWide,
+                    pressed && s.pressed,
+                  ]}
                 >
-                  <Icon name="Camera" size={28} color={t.colors.text} />
+                  <View style={s.addIcon}>
+                    <Icon name="Camera" size={22} color={accent} />
+                  </View>
                   <Text style={s.addText}>Camera</Text>
                 </Pressable>
               </>
             ) : null}
           </HScroll>
 
-          <Text style={s.label}>Music</Text>
-          {music ? (
-            <View style={s.music}>
-              <Pressable
-                onPress={() =>
-                  playing === "create"
-                    ? stopSound()
-                    : playSound(music.sound, music.startMs, music.durationMs, "create")
-                }
-                accessibilityRole="button"
-                accessibilityLabel={playing === "create" ? "Stop" : "Listen"}
-                style={s.musicPlay}
-              >
-                <Icon
-                  name={playing === "create" ? "PauseFill" : "PlayFill"}
-                  size={18}
-                  color={t.colors.onAccent}
-                />
-              </Pressable>
-              <View style={s.fill}>
-                <Text style={s.musicTitle} numberOfLines={1}>
-                  {music.sound.title}
-                </Text>
-                <Text style={s.musicLine} numberOfLines={1}>
-                  {music.sound.artist} · {clock(music.startMs)} to{" "}
-                  {clock(music.startMs + music.durationMs)}
-                </Text>
+          {quoteId ? null : captionField}
+
+          <View style={s.group}>
+            {music ? (
+              <View style={s.music}>
+                <Pressable
+                  onPress={() =>
+                    playing === "create"
+                      ? stopSound()
+                      : playSound(music.sound, music.startMs, music.durationMs, "create")
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel={playing === "create" ? "Stop" : "Listen"}
+                  style={s.musicPlay}
+                >
+                  <Icon
+                    name={playing === "create" ? "PauseFill" : "PlayFill"}
+                    size={18}
+                    color={t.colors.onAccent}
+                  />
+                </Pressable>
+                <View style={s.fill}>
+                  <Text style={s.musicTitle} numberOfLines={1}>
+                    {music.sound.title}
+                  </Text>
+                  <Text style={s.musicLine} numberOfLines={1}>
+                    {music.sound.artist} · {clock(music.startMs)} to{" "}
+                    {clock(music.startMs + music.durationMs)}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => setChoosing(true)}
+                  accessibilityRole="button"
+                  hitSlop={6}
+                  style={s.musicBtn}
+                >
+                  <Text style={s.musicBtnText}>Change</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    stopSound();
+                    setMusic(null);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove the music"
+                  hitSlop={6}
+                  style={s.musicBtn}
+                >
+                  <Icon name="X" size={16} color={t.colors.textMuted} />
+                </Pressable>
               </View>
+            ) : (
               <Pressable
                 onPress={() => setChoosing(true)}
+                disabled={!canMusic}
                 accessibilityRole="button"
-                hitSlop={6}
-                style={s.musicBtn}
+                accessibilityState={{ disabled: !canMusic }}
+                style={({ pressed }) => [s.music, pressed && s.rowPressed, !canMusic && s.off]}
               >
-                <Text style={s.musicBtnText}>Change</Text>
+                <View style={[s.musicPlay, s.musicIcon]}>
+                  <Icon name="MusicNotesFill" size={18} color={accent} />
+                </View>
+                <View style={s.fill}>
+                  <Text style={s.musicTitle}>Add music</Text>
+                  <Text style={s.musicLine}>
+                    {canMusic
+                      ? "Free songs, or sounds people made"
+                      : "Add a photo first. Posts of just words don't have music."}
+                  </Text>
+                </View>
+                <Icon name="CaretRight" size={16} color={t.colors.textMuted} />
               </Pressable>
-              <Pressable
-                onPress={() => {
-                  stopSound();
-                  setMusic(null);
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="Remove the music"
-                hitSlop={6}
-                style={s.musicBtn}
-              >
-                <Icon name="X" size={18} color={t.colors.textSoft} />
-              </Pressable>
-            </View>
-          ) : (
-            <Pressable
-              onPress={() => setChoosing(true)}
-              disabled={!canMusic}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: !canMusic }}
-              style={({ pressed }) => [
-                s.music,
-                s.musicAdd,
-                pressed && s.pressed,
-                !canMusic && s.off,
-              ]}
-            >
-              <View style={[s.musicPlay, s.musicIcon]}>
-                <Icon name="MusicNotesFill" size={18} color={t.colors.text} />
-              </View>
-              <View style={s.fill}>
-                <Text style={s.musicTitle}>Add music</Text>
-                <Text style={s.musicLine}>
-                  {canMusic
-                    ? "Free songs, or sounds people made"
-                    : "Add a photo first. Posts of just words don't have music."}
-                </Text>
-              </View>
-              <Icon name="CaretRight" size={18} color={t.colors.textSoft} />
-            </Pressable>
-          )}
+            )}
 
-          {mode === "clip" && !music && picked.length ? (
-            <View style={s.toggle}>
-              <View style={s.fill}>
-                <Text style={s.toggleTitle}>Share this video's sound</Text>
-                <Text style={s.toggleLine}>
-                  Others can use it in their posts, with your name on it.
-                </Text>
-                {shareSound ? (
-                  <TextInput
-                    value={soundName}
-                    onChangeText={setSoundName}
-                    placeholder="Name your sound"
-                    placeholderTextColor={t.colors.textMuted}
-                    selectionColor={accent}
-                    cursorColor={accent}
-                    maxLength={60}
-                    style={s.soundName}
-                    accessibilityLabel="Sound name"
-                  />
-                ) : null}
+            {mode === "clip" && !music && picked.length ? (
+              <View style={[s.toggle, s.line]}>
+                <View style={s.fill}>
+                  <Text style={s.toggleTitle}>Share this video's sound</Text>
+                  <Text style={s.toggleLine}>
+                    Others can use it in their posts, with your name on it.
+                  </Text>
+                  {shareSound ? (
+                    <TextInput
+                      value={soundName}
+                      onChangeText={setSoundName}
+                      placeholder="Name your sound"
+                      placeholderTextColor={t.colors.textMuted}
+                      selectionColor={accent}
+                      cursorColor={accent}
+                      maxLength={60}
+                      style={s.soundName}
+                      accessibilityLabel="Sound name"
+                    />
+                  ) : null}
+                </View>
+                <Toggle
+                  value={shareSound}
+                  onValueChange={setShareSound}
+                  accessibilityLabel="Share this video's sound"
+                />
               </View>
-              <Switch
-                value={shareSound}
-                onValueChange={setShareSound}
-                trackColor={{ true: accent }}
-                accessibilityLabel="Share this video's sound"
-              />
-            </View>
-          ) : null}
+            ) : null}
+
+            {mode === "post" && !quoteId && picked.length === 0 && !sealing ? (
+              poll ? (
+                <View style={[s.pollBox, s.line]}>
+                  <View style={s.pollHead}>
+                    <Text style={s.toggleTitle}>Poll</Text>
+                    <Pressable
+                      onPress={() => setPoll(null)}
+                      accessibilityRole="button"
+                      hitSlop={8}
+                      style={s.musicBtn}
+                    >
+                      <Text style={s.musicBtnText}>Remove</Text>
+                    </Pressable>
+                  </View>
+                  {poll.options.map((value, i) => (
+                    <View
+                      // biome-ignore lint/suspicious/noArrayIndexKey: the choices are edited in place.
+                      key={i}
+                      style={s.pollRow}
+                    >
+                      <TextInput
+                        value={value}
+                        onChangeText={(text) =>
+                          setPoll({
+                            ...poll,
+                            options: poll.options.map((o, j) => (j === i ? text : o)),
+                          })
+                        }
+                        placeholder={`Choice ${i + 1}`}
+                        placeholderTextColor={t.colors.textMuted}
+                        selectionColor={accent}
+                        cursorColor={accent}
+                        maxLength={POLL_OPTION_MAX}
+                        style={[s.tagInput, s.fill]}
+                        accessibilityLabel={`Choice ${i + 1}`}
+                      />
+                      {poll.options.length > 2 ? (
+                        <Pressable
+                          onPress={() =>
+                            setPoll({ ...poll, options: poll.options.filter((_, j) => j !== i) })
+                          }
+                          accessibilityRole="button"
+                          accessibilityLabel={`Remove choice ${i + 1}`}
+                          hitSlop={6}
+                          style={s.pollX}
+                        >
+                          <Icon name="X" size={16} color={t.colors.textMuted} />
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  ))}
+                  {poll.options.length < 4 ? (
+                    <Pressable
+                      onPress={() => setPoll({ ...poll, options: [...poll.options, ""] })}
+                      accessibilityRole="button"
+                      style={({ pressed }) => [s.pollAdd, pressed && s.pressed]}
+                    >
+                      <Icon name="Plus" size={16} color={t.colors.text} />
+                      <Text style={s.musicBtnText}>Add a choice</Text>
+                    </Pressable>
+                  ) : null}
+                  {!pollReady && choices.length >= 2 ? (
+                    <Text style={s.pollWarn}>Two choices are the same.</Text>
+                  ) : null}
+                  <Text style={s.label}>Open for</Text>
+                  <View style={s.lengths} accessibilityRole="radiogroup">
+                    {POLL_HOURS.map((h) => {
+                      const on = poll.hours === h;
+                      return (
+                        <Pressable
+                          key={h}
+                          onPress={() => setPoll({ ...poll, hours: h })}
+                          accessibilityRole="radio"
+                          accessibilityState={{ checked: on }}
+                          style={[s.length, on && s.lengthOn]}
+                        >
+                          <Text style={[s.lengthText, on && s.lengthTextOn]}>{POLL_LENGTH[h]}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  <Text style={s.toggleLine}>
+                    People see the numbers after they vote. Nobody sees who chose what.
+                  </Text>
+                </View>
+              ) : (
+                <Pressable
+                  onPress={() => setPoll({ options: ["", ""], hours: 24 })}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [s.music, s.line, pressed && s.rowPressed]}
+                >
+                  <View style={[s.musicPlay, s.musicIcon]}>
+                    <Icon name="ChartBarHorizontal" size={18} color={accent} />
+                  </View>
+                  <View style={s.fill}>
+                    <Text style={s.musicTitle}>Add a poll</Text>
+                    <Text style={s.musicLine}>Ask a question with 2 to 4 choices</Text>
+                  </View>
+                  <Icon name="CaretRight" size={16} color={t.colors.textMuted} />
+                </Pressable>
+              )
+            ) : null}
+
+            {mode === "post" && !quoteId && !poll ? (
+              sealing && capsule ? (
+                <View style={[s.pollBox, s.line]}>
+                  <View style={s.pollHead}>
+                    <Text style={s.toggleTitle}>Time capsule</Text>
+                    <Pressable
+                      onPress={() => setCapsule(null)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Don't seal it"
+                      hitSlop={8}
+                      style={s.musicBtn}
+                    >
+                      <Text style={s.musicBtnText}>Remove</Text>
+                    </Pressable>
+                  </View>
+                  <Text style={s.label}>Opens</Text>
+                  <View style={s.lengths} accessibilityRole="radiogroup">
+                    {CAPSULE_WHEN.map(([key, label]) => {
+                      const on = capsule === key;
+                      return (
+                        <Pressable
+                          key={key}
+                          onPress={() => setCapsule(key)}
+                          accessibilityRole="radio"
+                          accessibilityState={{ checked: on }}
+                          style={[s.length, on && s.lengthOn]}
+                        >
+                          <Text style={[s.lengthText, on && s.lengthTextOn]}>{label}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  <Text style={s.capsuleWhen}>{opensOn(capsuleDate(capsule).toISOString())}</Text>
+                  <Text style={s.toggleLine}>
+                    Until then, people see a sealed capsule with a countdown, never what's inside.
+                    Likes and comments open with it, and you get told when it opens.
+                  </Text>
+                </View>
+              ) : (
+                <Pressable
+                  onPress={() => setCapsule("month")}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [s.music, s.line, pressed && s.rowPressed]}
+                >
+                  <View style={[s.musicPlay, s.musicIcon]}>
+                    <Icon name="HourglassMedium" size={18} color={accent} />
+                  </View>
+                  <View style={s.fill}>
+                    <Text style={s.musicTitle}>Seal as a time capsule</Text>
+                    <Text style={s.musicLine}>Sealed until the day you pick</Text>
+                  </View>
+                  <Icon name="CaretRight" size={16} color={t.colors.textMuted} />
+                </Pressable>
+              )
+            ) : null}
+          </View>
 
           {mode === "story" && picked[0]?.type !== "video" ? (
             <>
@@ -866,167 +1035,6 @@ export default function Create() {
                 })}
               </View>
             </>
-          ) : null}
-
-          {quoteId ? null : captionField}
-
-          {mode === "post" && !quoteId && picked.length === 0 && !sealing ? (
-            poll ? (
-              <View style={s.pollBox}>
-                <View style={s.pollHead}>
-                  <Text style={s.toggleTitle}>Poll</Text>
-                  <Pressable
-                    onPress={() => setPoll(null)}
-                    accessibilityRole="button"
-                    hitSlop={8}
-                    style={s.musicBtn}
-                  >
-                    <Text style={s.musicBtnText}>Remove</Text>
-                  </Pressable>
-                </View>
-                {poll.options.map((value, i) => (
-                  <View
-                    // biome-ignore lint/suspicious/noArrayIndexKey: the choices are edited in place.
-                    key={i}
-                    style={s.pollRow}
-                  >
-                    <TextInput
-                      value={value}
-                      onChangeText={(text) =>
-                        setPoll({
-                          ...poll,
-                          options: poll.options.map((o, j) => (j === i ? text : o)),
-                        })
-                      }
-                      placeholder={`Choice ${i + 1}`}
-                      placeholderTextColor={t.colors.textMuted}
-                      selectionColor={accent}
-                      cursorColor={accent}
-                      maxLength={POLL_OPTION_MAX}
-                      style={[s.tagInput, s.fill]}
-                      accessibilityLabel={`Choice ${i + 1}`}
-                    />
-                    {poll.options.length > 2 ? (
-                      <Pressable
-                        onPress={() =>
-                          setPoll({ ...poll, options: poll.options.filter((_, j) => j !== i) })
-                        }
-                        accessibilityRole="button"
-                        accessibilityLabel={`Remove choice ${i + 1}`}
-                        hitSlop={6}
-                        style={s.pollX}
-                      >
-                        <Icon name="X" size={18} color={t.colors.textSoft} />
-                      </Pressable>
-                    ) : null}
-                  </View>
-                ))}
-                {poll.options.length < 4 ? (
-                  <Pressable
-                    onPress={() => setPoll({ ...poll, options: [...poll.options, ""] })}
-                    accessibilityRole="button"
-                    style={({ pressed }) => [s.pollAdd, pressed && s.pressed]}
-                  >
-                    <Icon name="Plus" size={16} color={t.colors.text} />
-                    <Text style={s.musicBtnText}>Add a choice</Text>
-                  </Pressable>
-                ) : null}
-                {!pollReady && choices.length >= 2 ? (
-                  <Text style={s.pollWarn}>Two choices are the same.</Text>
-                ) : null}
-                <Text style={s.label}>Open for</Text>
-                <View style={s.lengths} accessibilityRole="radiogroup">
-                  {POLL_HOURS.map((h) => {
-                    const on = poll.hours === h;
-                    return (
-                      <Pressable
-                        key={h}
-                        onPress={() => setPoll({ ...poll, hours: h })}
-                        accessibilityRole="radio"
-                        accessibilityState={{ checked: on }}
-                        style={[s.length, on && s.lengthOn]}
-                      >
-                        <Text style={[s.lengthText, on && s.lengthTextOn]}>{POLL_LENGTH[h]}</Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-                <Text style={s.toggleLine}>
-                  People see the numbers after they vote. Nobody sees who chose what.
-                </Text>
-              </View>
-            ) : (
-              <Pressable
-                onPress={() => setPoll({ options: ["", ""], hours: 24 })}
-                accessibilityRole="button"
-                style={({ pressed }) => [s.music, s.musicAdd, pressed && s.pressed]}
-              >
-                <View style={[s.musicPlay, s.musicIcon]}>
-                  <Icon name="ChartBarHorizontal" size={18} color={t.colors.text} />
-                </View>
-                <View style={s.fill}>
-                  <Text style={s.musicTitle}>Add a poll</Text>
-                  <Text style={s.musicLine}>Ask a question with 2 to 4 choices</Text>
-                </View>
-                <Icon name="CaretRight" size={18} color={t.colors.textSoft} />
-              </Pressable>
-            )
-          ) : null}
-
-          {mode === "post" && !quoteId && !poll ? (
-            sealing && capsule ? (
-              <View style={s.pollBox}>
-                <View style={s.pollHead}>
-                  <Text style={s.toggleTitle}>Time capsule</Text>
-                  <Pressable
-                    onPress={() => setCapsule(null)}
-                    accessibilityRole="button"
-                    accessibilityLabel="Don't seal it"
-                    hitSlop={8}
-                    style={s.musicBtn}
-                  >
-                    <Text style={s.musicBtnText}>Remove</Text>
-                  </Pressable>
-                </View>
-                <Text style={s.label}>Opens</Text>
-                <View style={s.lengths} accessibilityRole="radiogroup">
-                  {CAPSULE_WHEN.map(([key, label]) => {
-                    const on = capsule === key;
-                    return (
-                      <Pressable
-                        key={key}
-                        onPress={() => setCapsule(key)}
-                        accessibilityRole="radio"
-                        accessibilityState={{ checked: on }}
-                        style={[s.length, on && s.lengthOn]}
-                      >
-                        <Text style={[s.lengthText, on && s.lengthTextOn]}>{label}</Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-                <Text style={s.capsuleWhen}>{opensOn(capsuleDate(capsule).toISOString())}</Text>
-                <Text style={s.toggleLine}>
-                  Until then, people see a sealed capsule with a countdown, never what's inside.
-                  Likes and comments open with it, and you get told when it opens.
-                </Text>
-              </View>
-            ) : (
-              <Pressable
-                onPress={() => setCapsule("month")}
-                accessibilityRole="button"
-                style={({ pressed }) => [s.music, s.musicAdd, pressed && s.pressed]}
-              >
-                <View style={[s.musicPlay, s.musicIcon]}>
-                  <Icon name="HourglassMedium" size={18} color={t.colors.text} />
-                </View>
-                <View style={s.fill}>
-                  <Text style={s.musicTitle}>Seal as a time capsule</Text>
-                  <Text style={s.musicLine}>It stays sealed until the day you pick</Text>
-                </View>
-                <Icon name="CaretRight" size={18} color={t.colors.textSoft} />
-              </Pressable>
-            )
           ) : null}
 
           {mode !== "story" && !sealing && spaces.data?.spaces.length ? (
@@ -1054,82 +1062,79 @@ export default function Create() {
             </>
           ) : null}
 
-          <View style={s.toggle}>
-            <View style={s.fill}>
-              <Text style={s.toggleTitle}>{isPrivate ? "Show publicly" : "Only my followers"}</Text>
-              <Text style={s.toggleLine}>
-                {isPrivate
-                  ? `Your account is private. Turn this on and anyone can see this one ${what}.`
-                  : `Your account is public. Turn this on to show this ${what} to your followers only.`}
-              </Text>
-            </View>
-            <Switch
-              value={flip}
-              onValueChange={setFlip}
-              trackColor={{ true: accent }}
-              accessibilityLabel={isPrivate ? "Show publicly" : "Only my followers"}
-            />
-          </View>
-          {mode !== "story" ? (
-            <>
-              {sealing ? null : (
-                <>
-                  <Text style={s.label}>Tag people</Text>
-                  <TextInput
-                    value={tags}
-                    onChangeText={setTags}
-                    placeholder="@username, @another"
-                    placeholderTextColor={t.colors.textMuted}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    selectionColor={accent}
-                    style={s.tagInput}
-                    accessibilityLabel="People to tag, by username"
-                  />
-                </>
-              )}
-              {(
-                [
-                  [
-                    hideLikes,
-                    setHideLikes,
-                    "Hide like count",
-                    "Only you see how many likes it has.",
-                  ],
-                  [commentsOff, setCommentsOff, "Turn off comments", "Nobody can comment on it."],
-                ] as const
-              ).map(([on, setOn, title, line]) => (
-                <View key={title} style={s.toggle}>
-                  <View style={s.fill}>
-                    <Text style={s.toggleTitle}>{title}</Text>
-                    <Text style={s.toggleLine}>{line}</Text>
-                  </View>
-                  <Switch
-                    value={on}
-                    onValueChange={setOn}
-                    trackColor={{ true: accent }}
-                    accessibilityLabel={title}
-                  />
-                </View>
-              ))}
-            </>
-          ) : null}
-          {spaceId && mode !== "story" ? (
+          <View style={[s.group, s.groupGap]}>
             <View style={s.toggle}>
               <View style={s.fill}>
-                <Text style={s.toggleTitle}>Only in this Space</Text>
+                <Text style={s.toggleTitle}>
+                  {isPrivate ? "Show publicly" : "Only my followers"}
+                </Text>
                 <Text style={s.toggleLine}>
-                  Members see it in the Space; it stays off your followers' Home.
+                  {isPrivate
+                    ? `Your account is private. Turn this on and anyone can see this one ${what}.`
+                    : `Your account is public. Turn this on to show this ${what} to your followers only.`}
                 </Text>
               </View>
-              <Switch
-                value={spaceOnly}
-                onValueChange={setSpaceOnly}
-                trackColor={{ true: accent }}
-                accessibilityLabel="Only in this Space"
+              <Toggle
+                value={flip}
+                onValueChange={setFlip}
+                accessibilityLabel={isPrivate ? "Show publicly" : "Only my followers"}
               />
             </View>
-          ) : null}
+            {mode !== "story" ? (
+              <>
+                {sealing ? null : (
+                  <View style={[s.tagRow, s.line]}>
+                    <Text style={s.toggleTitle}>Tag people</Text>
+                    <TextInput
+                      value={tags}
+                      onChangeText={setTags}
+                      placeholder="@username, @another"
+                      placeholderTextColor={t.colors.textMuted}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      selectionColor={accent}
+                      style={s.tagInput}
+                      accessibilityLabel="People to tag, by username"
+                    />
+                  </View>
+                )}
+                {(
+                  [
+                    [
+                      hideLikes,
+                      setHideLikes,
+                      "Hide like count",
+                      "Only you see how many likes it has.",
+                    ],
+                    [commentsOff, setCommentsOff, "Turn off comments", "Nobody can comment on it."],
+                  ] as const
+                ).map(([on, setOn, title, line]) => (
+                  <View key={title} style={[s.toggle, s.line]}>
+                    <View style={s.fill}>
+                      <Text style={s.toggleTitle}>{title}</Text>
+                      <Text style={s.toggleLine}>{line}</Text>
+                    </View>
+                    <Toggle value={on} onValueChange={setOn} accessibilityLabel={title} />
+                  </View>
+                ))}
+              </>
+            ) : null}
+            {spaceId && mode !== "story" ? (
+              <View style={[s.toggle, s.line]}>
+                <View style={s.fill}>
+                  <Text style={s.toggleTitle}>Only in this Space</Text>
+                  <Text style={s.toggleLine}>
+                    Members see it in the Space; it stays off your followers' Home.
+                  </Text>
+                </View>
+                <Toggle
+                  value={spaceOnly}
+                  onValueChange={setSpaceOnly}
+                  accessibilityLabel="Only in this Space"
+                />
+              </View>
+            ) : null}
+          </View>
         </ScrollView>
       </KeyboardAvoidingView>
       <MusicPicker
@@ -1142,6 +1147,31 @@ export default function Create() {
         }}
       />
     </AppScreen>
+  );
+}
+
+/** What's being sent and how far along, under the bar: it never squeezes the Share button. */
+function Progress({ text }: { text: string }) {
+  const s = useStyles(make);
+  const pct = Number(/(\d+)%/.exec(text)?.[1] ?? 100);
+  const bar = useAnimatedStyle(() => ({
+    transform: [
+      { scaleX: withTiming(pct / 100, { duration: 200, reduceMotion: ReduceMotion.System }) },
+    ],
+  }));
+  return (
+    <View
+      style={s.progress}
+      accessibilityRole="progressbar"
+      accessibilityLabel={text}
+      accessibilityValue={{ min: 0, max: 100, now: pct }}
+      accessibilityLiveRegion="polite"
+    >
+      <Text style={s.progressText}>{text}</Text>
+      <View style={s.progressTrack}>
+        <Animated.View style={[s.progressFill, bar]} />
+      </View>
+    </View>
   );
 }
 
@@ -1172,14 +1202,7 @@ const make = (t: NativeTheme) =>
     },
     pressed: { opacity: 0.75 },
     quoting: { marginHorizontal: -14, marginBottom: 10 },
-    pollBox: {
-      gap: 10,
-      marginTop: 12,
-      padding: 14,
-      borderRadius: t.radius.box,
-      borderWidth: 1.5,
-      borderColor: t.colors.border,
-    },
+    pollBox: { gap: 10, padding: 16 },
     pollHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
     pollRow: { flexDirection: "row", alignItems: "center", gap: 6 },
     pollX: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
@@ -1209,28 +1232,35 @@ const make = (t: NativeTheme) =>
       borderRadius: chip(t),
       alignItems: "center",
       justifyContent: "center",
-      borderWidth: 1.5,
-      borderColor: t.colors.border,
+      backgroundColor: t.colors.surfaceRaised,
     },
-    lengthOn: { backgroundColor: t.colors.text, borderColor: t.colors.text },
+    lengthOn: { backgroundColor: t.colors.text },
     lengthText: {
       fontFamily: t.fonts.bold,
       fontSize: 14.5 * t.textScale,
       color: t.colors.textSoft,
     },
     lengthTextOn: { color: t.colors.bg },
+    // One quiet panel of rows, a hairline between them: what you can add, then the choices.
+    group: {
+      marginTop: 18,
+      borderRadius: t.radius.card,
+      overflow: "hidden",
+      backgroundColor: t.colors.surface,
+      borderWidth: t.panels.border === "none" ? 0 : StyleSheet.hairlineWidth,
+      borderColor: t.panels.border === "accent" ? t.colors.accent : t.colors.border,
+    },
+    groupGap: { marginTop: 24 },
+    line: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.colors.border },
+    rowPressed: { backgroundColor: t.colors.surfaceRaised },
     music: {
       flexDirection: "row",
       alignItems: "center",
-      gap: 12,
-      minHeight: 64,
-      paddingHorizontal: 12,
-      borderRadius: t.radius.card,
-      backgroundColor: t.colors.surface,
-      borderWidth: t.panels.border === "none" ? 0 : 1,
-      borderColor: t.panels.border === "accent" ? t.colors.accent : t.colors.border,
+      gap: 14,
+      minHeight: 68,
+      paddingHorizontal: 16,
+      paddingVertical: 12,
     },
-    musicAdd: { borderStyle: "dashed", borderWidth: 1.5, borderColor: t.colors.borderStrong },
     musicPlay: {
       width: 40,
       height: 40,
@@ -1239,7 +1269,10 @@ const make = (t: NativeTheme) =>
       justifyContent: "center",
       backgroundColor: t.colors.accent,
     },
-    musicIcon: { backgroundColor: t.colors.surfaceRaised },
+    musicIcon: {
+      backgroundColor: t.colors.surfaceRaised,
+      borderRadius: t.buttons.shape === "square" ? 4 : 12,
+    },
     musicTitle: { fontFamily: t.fonts.bold, fontSize: 15.5 * t.textScale, color: t.colors.text },
     musicLine: {
       fontFamily: t.fonts.body,
@@ -1253,26 +1286,33 @@ const make = (t: NativeTheme) =>
       minHeight: 44,
       marginTop: 10,
       borderRadius: t.radius.input,
-      borderWidth: 1.5,
-      borderColor: t.colors.borderStrong,
+      backgroundColor: t.colors.surfaceRaised,
       paddingHorizontal: 12,
       fontFamily: t.fonts.body,
       fontSize: 15 * t.textScale,
       color: t.colors.text,
     },
     body: { padding: 16, paddingBottom: 40 },
-    modes: { flexDirection: "row", gap: 8, marginBottom: 16 },
-    mode: {
-      minHeight: 40,
-      paddingHorizontal: 18,
+    // One switch with three sides, not three outlined buttons.
+    modes: {
+      flexDirection: "row",
+      padding: 4,
+      gap: 4,
+      marginBottom: 18,
       borderRadius: chip(t),
-      justifyContent: "center",
-      borderWidth: 1.5,
-      borderColor: t.colors.border,
+      backgroundColor: t.colors.surface,
     },
-    modeOn: { backgroundColor: t.colors.surfaceRaised, borderColor: t.colors.text },
+    mode: {
+      flex: 1,
+      minHeight: 40,
+      borderRadius: chip(t),
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    modeOn: { backgroundColor: t.colors.text },
     modeText: { fontFamily: t.fonts.bold, fontSize: 15 * t.textScale, color: t.colors.textSoft },
-    modeTextOn: { color: t.colors.text },
+    modeTextOn: { color: t.colors.bg },
+    pickedEmpty: { flexGrow: 1 },
     picked: { gap: 8, paddingBottom: 4 },
     big: {
       marginBottom: 12,
@@ -1339,12 +1379,39 @@ const make = (t: NativeTheme) =>
     add: {
       alignItems: "center",
       justifyContent: "center",
-      gap: 8,
-      borderWidth: 1.5,
-      borderColor: t.colors.borderStrong,
-      borderStyle: "dashed",
-      backgroundColor: "transparent",
+      gap: 10,
+      paddingHorizontal: 8,
+      backgroundColor: t.colors.surface,
     },
+    // Nothing picked yet: the two share the width.
+    addWide: { flex: 1, width: undefined, height: 132, borderRadius: t.radius.card },
+    addIcon: {
+      width: 46,
+      height: 46,
+      borderRadius: t.buttons.shape === "square" ? 4 : 23,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: t.colors.surfaceRaised,
+    },
+    progress: { paddingHorizontal: 16, paddingBottom: 10, gap: 8 },
+    progressText: {
+      fontFamily: t.fonts.body,
+      fontSize: 13.5 * t.textScale,
+      color: t.colors.textSoft,
+    },
+    progressTrack: {
+      height: 3,
+      borderRadius: 2,
+      overflow: "hidden",
+      backgroundColor: t.colors.surfaceRaised,
+    },
+    progressFill: {
+      height: 3,
+      width: "100%",
+      transformOrigin: "left",
+      backgroundColor: t.colors.accent,
+    },
+    tagRow: { padding: 16, gap: 10 },
     addText: { fontFamily: t.fonts.bold, fontSize: 13.5 * t.textScale, color: t.colors.text },
     label: {
       fontFamily: t.fonts.bold,
@@ -1354,15 +1421,13 @@ const make = (t: NativeTheme) =>
       marginBottom: 8,
     },
     caption: {
-      minHeight: 110,
-      borderRadius: 14,
-      borderWidth: 1.5,
-      borderColor: t.colors.borderStrong,
-      backgroundColor: "rgba(11,11,14,0.7)",
-      padding: 14,
+      minHeight: 116,
+      borderRadius: t.radius.card,
+      backgroundColor: t.colors.surface,
+      padding: 16,
       fontFamily: t.fonts.body,
-      fontSize: 16 * t.textScale,
-      lineHeight: 23 * t.textScale,
+      fontSize: 17 * t.textScale,
+      lineHeight: 24 * t.textScale,
       color: t.colors.text,
       textAlignVertical: "top",
     },
@@ -1376,23 +1441,20 @@ const make = (t: NativeTheme) =>
     chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
     chip: {
       minHeight: 40,
-      paddingHorizontal: 14,
+      paddingHorizontal: 16,
       borderRadius: 999,
       justifyContent: "center",
-      borderWidth: 1.5,
-      borderColor: t.colors.border,
+      backgroundColor: t.colors.surface,
     },
-    chipOn: { backgroundColor: t.colors.surfaceRaised, borderColor: t.colors.text },
+    chipOn: { backgroundColor: t.colors.text },
     chipText: { fontFamily: t.fonts.bold, fontSize: 14.5 * t.textScale, color: t.colors.textSoft },
-    chipTextOn: { color: t.colors.text },
+    chipTextOn: { color: t.colors.bg },
     toggle: {
       flexDirection: "row",
       alignItems: "center",
       gap: 14,
-      marginTop: 22,
-      paddingTop: 16,
-      borderTopWidth: StyleSheet.hairlineWidth,
-      borderTopColor: t.colors.border,
+      paddingHorizontal: 16,
+      paddingVertical: 14,
     },
     toggleTitle: { fontFamily: t.fonts.bold, fontSize: 15.5 * t.textScale, color: t.colors.text },
     toggleLine: {

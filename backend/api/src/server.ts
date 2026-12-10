@@ -3,7 +3,9 @@ import { buildApp } from "./app";
 import { createDeps } from "./deps";
 import { attachGateway, type Gateway } from "./gateway/gateway";
 import { AccountService } from "./modules/account/service";
+import { BanService } from "./modules/admin/bans";
 import { SocialService } from "./modules/social/service";
+import { MessagesService } from "./modules/spaces/messages";
 
 const config = loadConfig();
 const deps = await createDeps(config);
@@ -59,6 +61,25 @@ const sweep = () =>
   account.sweepDeletions().catch((err) => app.log.error({ err }, "deletion sweep failed"));
 void sweep();
 setInterval(sweep, 60 * 60 * 1000).unref();
+
+// Bans whose time is up end: now, then every minute.
+const bans = new BanService(deps);
+const endBans = () => bans.sweep().catch((err) => app.log.error({ err }, "ban sweep failed"));
+void endBans();
+setInterval(endBans, 60 * 1000).unref();
+
+// Disappearing messages whose time is up are deleted: now, then every minute.
+const chats = new MessagesService(deps);
+const sweepMessages = async () => {
+  try {
+    // A busy minute takes a few rounds, not all night.
+    for (let i = 0; i < 20 && (await chats.sweepExpired()) > 0; i++);
+  } catch (err) {
+    app.log.error({ err }, "disappearing messages sweep failed");
+  }
+};
+void sweepMessages();
+setInterval(sweepMessages, 60 * 1000).unref();
 
 // Time capsules whose moment has come are announced: now, then every minute.
 const social = new SocialService(deps);

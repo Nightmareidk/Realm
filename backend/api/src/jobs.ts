@@ -2,6 +2,7 @@ import { has, type NotificationKind, Permission } from "@realm/contracts";
 import { and, eq, gt, inArray, isNull, ne, or, schema } from "@realm/db";
 import type { JobHandler, PushMessage } from "@realm/server-core";
 import type { Deps } from "./deps";
+import { alive } from "./lib/message-alive";
 import { readPresences } from "./lib/presence";
 import { MESSAGE_HIDDEN } from "./lib/serialize-spaces";
 import { roomAccess } from "./modules/spaces/access";
@@ -46,7 +47,7 @@ export function jobHandlers(deps: Deps): Record<string, JobHandler> {
         .innerJoin(channels, eq(channels.id, messages.channelId))
         .leftJoin(communities, eq(communities.id, channels.communityId))
         .innerJoin(users, eq(users.id, messages.authorId))
-        .where(and(eq(messages.id, id), isNull(messages.deletedAt)))
+        .where(and(eq(messages.id, id), alive()))
         .limit(1);
       if (!row || row.m.type.startsWith("system_") || (row.m.flags & MESSAGE_HIDDEN) !== 0) return;
       const conversation = row.room.type === "dm" || row.room.type === "group_dm";

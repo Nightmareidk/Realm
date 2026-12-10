@@ -245,9 +245,10 @@ describe("devices", () => {
     const device = keyPair();
     const id = (await call(p.cookie, "POST", "/e2ee/devices", { signatureKey: device.pub })).json()
       .id;
+    const issuedAt = Date.now();
     const ok = await call(p.cookie, "POST", `/e2ee/devices/${id}/approve`, {
-      issuedAt: Date.now(),
-      signature: signB64(fresh.priv, certFor(p.id, id, device.pub)),
+      issuedAt,
+      signature: signB64(fresh.priv, certFor(p.id, id, device.pub, issuedAt)),
     });
     expect(ok.statusCode).toBe(204);
   });

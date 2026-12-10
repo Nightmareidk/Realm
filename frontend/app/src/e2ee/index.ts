@@ -3,6 +3,7 @@ import {
   type ChatMessage,
   type ChatState,
   type DeviceState,
+  disappearsAt,
   E2eeClient,
   E2eeRequestError,
 } from "@realm/e2ee";
@@ -10,7 +11,7 @@ import { useEffect, useState } from "react";
 import { live } from "../live";
 import { ApiError, api } from "../server";
 import { type SecurePreview, setSecurePreview } from "../unread";
-import { openDeviceStore } from "./device-store";
+import { openDeviceStore, wipeDeviceStore } from "./device-store";
 
 /**
  * End-to-end encrypted chats in the app (docs/E2EE.md, phase 2): one client per signed-in
@@ -122,6 +123,7 @@ export function startE2ee(userId: string): Promise<void> {
       if (status !== "ready") return;
       for (const channelId of await client.chats()) await refreshPreview(client, userId, channelId);
       await client.sync();
+      await client.dropExpired();
     } catch {
       // Offline, or the server is having a bad moment: the live connection coming back retries.
       update({ status: "none" });
@@ -132,6 +134,40 @@ export function startE2ee(userId: string): Promise<void> {
   return starting;
 }
 
+/**
+ * Sets this phone up for encrypted chats when the account was set up on another one that's gone.
+ * Takes the password (and the two-step code, when that's on). Messages saved on the other phone
+ * can't come along: they were only ever there.
+ */
+export async function takeOverE2ee(confirm: { password: string; code?: string }): Promise<void> {
+  const { userId } = snap;
+  if (!userId) throw new Error("not signed in");
+  if (snap.status === "unavailable") {
+    // This phone was taken off the account: start again with fresh keys.
+    update({ status: "starting", client: null });
+    await wipeDeviceStore(userId).catch(() => {});
+    await startE2ee(userId);
+  }
+  // Started by a call above, when this phone was the account's only one.
+  if (e2ee.status === "ready") return;
+  const client = snap.client;
+  if (!client || e2ee.status !== "needs-approval") {
+    throw new ApiError(409, "CONFLICT", "That didn't work. Sign out, sign in again, and retry.");
+  }
+  let status: DeviceState;
+  try {
+    status = await client.takeOver(confirm);
+  } catch (err) {
+    if (err instanceof E2eeRequestError) throw new ApiError(err.status, err.code, err.message);
+    throw err;
+  }
+  if (status !== "ready") {
+    throw new ApiError(409, "CONFLICT", "That didn't work. Sign out, sign in again, and retry.");
+  }
+  const settings = await api<UserSettings>("/users/@me/settings").catch(() => null);
+  update({ status, shareSeen: settings?.showReadReceipts ?? true });
+}
+
 /** Signed out: stop using this account's client. Its keys and chats stay sealed on the device. */
 export function stopE2ee() {
   setSecurePreview(null);
@@ -140,7 +176,14 @@ export function stopE2ee() {
 
 /** Fetches and decrypts whatever is waiting. Quietly does nothing when encrypted chats aren't on. */
 export async function syncE2ee(): Promise<void> {
-  if (snap.status === "ready") await snap.client?.sync().catch(() => {});
+  if (snap.status !== "ready") return;
+  await snap.client?.sync().catch(() => {});
+  await dropExpired();
+}
+
+/** Takes disappearing messages whose time is up off this phone. */
+export async function dropExpired(): Promise<void> {
+  if (snap.status === "ready") await snap.client?.dropExpired().catch(() => {});
 }
 
 // The server says something encrypted is waiting (it never says what): go and get it.
@@ -161,6 +204,9 @@ export const e2ee = {
   /** The client, only when this device is set up and encrypted chats are on. */
   get client() {
     return snap.status === "ready" ? snap.client : null;
+  },
+  get userId() {
+    return snap.userId;
   },
   get shareSeen() {
     return snap.shareSeen;
@@ -212,6 +258,7 @@ export function asMessage(
   people: Map<string, UserSummary>,
   me: string | null,
 ): Message {
+  const goes = disappearsAt(m);
   const quoted = m.replyTo ? chat.messages.find((x) => x.id === m.replyTo) : undefined;
   return {
     id: String(m.seq),
@@ -239,6 +286,7 @@ export function asMessage(
     hidden: false,
     editedAt: m.editedAt ?? null,
     createdAt: m.sentAt,
+    expiresAt: goes === null ? null : new Date(goes).toISOString(),
     nonce: m.id,
     viewLimit: null,
     viewsLeft: null,

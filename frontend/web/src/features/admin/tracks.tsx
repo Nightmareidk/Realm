@@ -268,7 +268,7 @@ export function Tracks({ onDone }: { onDone: (msg: string) => void }) {
                     onClick={() =>
                       on ? player.pause() : player.play(t.sound, { from: "Realm's library" })
                     }
-                    className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-[10px] bg-surface-raised text-fg"
+                    className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-[10px] bg-surface-sunken text-fg"
                   >
                     {t.sound.coverUrl ? (
                       // biome-ignore lint/performance/noImgElement: an uploaded cover behind an access check.

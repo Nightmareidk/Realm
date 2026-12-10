@@ -28,7 +28,7 @@ export const VerifiedKind = z.enum(["notable", "business", "official"]);
 export type VerifiedKind = z.infer<typeof VerifiedKind>;
 
 /** Realm's staff: moderators handle reports; admins also manage accounts and staff. */
-export const StaffRole = z.enum(["moderator", "admin"]);
+export const StaffRole = z.enum(["support", "moderator", "admin", "owner"]);
 export type StaffRole = z.infer<typeof StaffRole>;
 
 export const PublicUser = z

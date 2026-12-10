@@ -92,6 +92,23 @@ export const OpenDmBody = z.object({
 export type OpenDmBody = z.infer<typeof OpenDmBody>;
 
 /**
+ * How long messages can last in a chat with disappearing messages on, in seconds. The time starts
+ * when a message is sent.
+ */
+export const DISAPPEAR_AFTER = [300, 3600, 86_400, 604_800, 2_592_000] as const;
+
+/** "24 hours", for a disappearing-messages time. */
+export function disappearLabel(seconds: number): string {
+  const [n, unit] =
+    seconds >= 86_400 && seconds !== 86_400
+      ? [Math.round(seconds / 86_400), "day"]
+      : seconds >= 3600
+        ? [Math.round(seconds / 3600), "hour"]
+        : [Math.round(seconds / 60), "minute"];
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+}
+
+/**
  * Rename a group (null clears it), pin or unpin a conversation in your own list, or set its
  * colour for everyone in it (null goes back to automatic).
  */
@@ -100,6 +117,11 @@ export const UpdateConversationBody = z
     name: z.string().trim().min(1).max(100).nullable(),
     pinned: z.boolean(),
     colour: ThemeAccent.nullable(),
+    /** Disappearing messages, for everyone in it: how long new messages last (null: off). */
+    disappearAfter: z
+      .number()
+      .refine((n) => (DISAPPEAR_AFTER as readonly number[]).includes(n), "Pick one of the times.")
+      .nullable(),
   })
   .partial();
 export type UpdateConversationBody = z.infer<typeof UpdateConversationBody>;
@@ -139,6 +161,8 @@ export const Conversation = Channel.extend({
   unread: z.number().int(),
   /** Its colour, chosen by anyone in it; null picks one from its id. */
   colour: ThemeAccent.nullable(),
+  /** Disappearing messages: how many seconds new messages last; null when off. */
+  disappearAfter: z.number().int().nullable(),
 }).meta({ id: "Conversation" });
 export type Conversation = z.infer<typeof Conversation>;
 

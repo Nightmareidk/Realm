@@ -24,8 +24,11 @@ export const accountKind = pgEnum("account_kind", ["personal", "business"]);
 /** A checked account: a notable person, a business or brand, or Realm itself. */
 export const verifiedKind = pgEnum("verified_kind", ["notable", "business", "official"]);
 
-/** Realm's own staff: moderators handle reports; admins also manage accounts and staff. */
-export const staffRole = pgEnum("staff_role", ["moderator", "admin"]);
+/**
+ * Realm's own staff. Support helps people sign in; moderators handle reports and short bans;
+ * admins also ban for good, answer appeals and verify; the owner also picks staff and wipes.
+ */
+export const staffRole = pgEnum("staff_role", ["support", "moderator", "admin", "owner"]);
 
 export const users = pgTable(
   "users",
@@ -54,6 +57,8 @@ export const users = pgTable(
     staffRole: staffRole(),
     flags: id().notNull().default(sql`0`),
     status: userStatus().notNull().default("active"),
+    /** While suspended: when the ban ends by itself. Null means it has no end. */
+    bannedUntil: tstz(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
     deletedAt: tstz(),

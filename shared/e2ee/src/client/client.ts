@@ -20,6 +20,7 @@ import {
   applyEvent,
   type ChatMessage,
   type ChatState,
+  dropExpired,
   emptyChat,
   type MessageProof,
   settle,
@@ -94,6 +95,15 @@ const ROTATE_AFTER_MESSAGES = 500;
 const ROTATE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 const SNOWFLAKE = /^[1-9]\d{0,19}$/;
 
+/** Envelopes kept for a chat while its other person's new key waits to be accepted. */
+const MAX_HELD = 500;
+
+/** What's waiting in a chat until this person accepts someone's new key. */
+interface Held {
+  userId: string;
+  envelopes: EncryptedEnvelope[];
+}
+
 const b64 = toBase64Url;
 
 /** A new id for a message this device is about to send: 128 random bits, as hex. */
@@ -101,6 +111,15 @@ export function newMessageId(): string {
   return [...randomBytes(16)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 const isCode = (err: unknown, code: string) => err instanceof E2eeRequestError && err.code === code;
+
+const notSetUpNotice = () =>
+  new E2eeNotice(
+    "they-are-not-set-up",
+    "They haven't set up encrypted chats yet. You can turn this on once they open the newest Realm.",
+  );
+
+const keyChangedNotice = () =>
+  new E2eeNotice("key-changed", "Their security code changed. Check it with them first.");
 
 export class E2eeClient {
   readonly engine: CryptoEngine;
@@ -110,6 +129,8 @@ export class E2eeClient {
   private readonly now: () => number;
   private readonly onChange: NonNullable<E2eeClientOptions["onChange"]>;
   private state: DeviceState | null = null;
+  /** Whose key was last refused for having changed, to tell why a welcome didn't open. */
+  private refusedKeyOf: string | null = null;
   /** One operation at a time: saved chats are read, changed and written back. */
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -189,6 +210,7 @@ export class E2eeClient {
       return key;
     }
     await this.writeJson(`trust-changed:${userId}`, { version, key: b64(key) } satisfies PinnedKey);
+    this.refusedKeyOf = userId;
     this.onChange({ keyChangedFor: userId });
     return null;
   }
@@ -198,20 +220,59 @@ export class E2eeClient {
     return (await this.store.get(`trust-changed:${userId}`)) !== null;
   }
 
-  /** The person using the app accepts someone's new key (after checking the safety number). */
-  acceptKeyChange(userId: string): Promise<void> {
+  /**
+   * The person using the app accepts someone's new key, after checking the safety number. `seen`
+   * is the number they were shown: if the key has changed again since, nothing is accepted.
+   */
+  acceptKeyChange(userId: string, seen: string): Promise<boolean> {
     return this.serial(async () => {
       const next = await this.readJson<PinnedKey>(`trust-changed:${userId}`);
-      if (!next) return;
+      if (!next) return true;
+      if ((await this.safetyNumber(userId)) !== seen) return false;
       await this.writeJson(`trust:${userId}`, next);
       await this.store.delete(`trust-changed:${userId}`);
+      await this.releaseHeld(userId);
+      return true;
     });
   }
 
-  /** The 60 digits two people compare. Null until both account keys are known here. */
+  /** Opens what was kept back for someone, now their new key is accepted. */
+  private async releaseHeld(userId: string) {
+    const chats = (await this.readJson<string[]>("held")) ?? [];
+    for (const channelId of chats) {
+      const held = await this.readJson<Held>(`held:${channelId}`);
+      if (held?.userId !== userId) continue;
+      await this.store.delete(`held:${channelId}`);
+      for (const envelope of held.envelopes) await this.take(envelope);
+    }
+    const left: string[] = [];
+    for (const channelId of chats) {
+      if (await this.store.get(`held:${channelId}`)) left.push(channelId);
+    }
+    await this.writeJson("held", left);
+  }
+
+  /** Keeps an envelope for later instead of dropping it. */
+  private async hold(userId: string, envelope: EncryptedEnvelope) {
+    const name = `held:${envelope.channelId}`;
+    const held = (await this.readJson<Held>(name)) ?? { userId, envelopes: [] };
+    if (held.envelopes.length < MAX_HELD) held.envelopes.push(envelope);
+    await this.writeJson(name, held);
+    const chats = (await this.readJson<string[]>("held")) ?? [];
+    if (!chats.includes(envelope.channelId)) {
+      await this.writeJson("held", [...chats, envelope.channelId]);
+    }
+  }
+
+  /**
+   * The 60 digits two people compare. Null until both account keys are known here. When their key
+   * has changed, these are the digits of the NEW one: that is what has to be checked.
+   */
   async safetyNumber(otherUserId: string): Promise<string | null> {
     const mine = await this.readJson<PinnedKey>(`trust:${this.userId}`);
-    const theirs = await this.readJson<PinnedKey>(`trust:${otherUserId}`);
+    const theirs =
+      (await this.readJson<PinnedKey>(`trust-changed:${otherUserId}`)) ??
+      (await this.readJson<PinnedKey>(`trust:${otherUserId}`));
     if (!mine || !theirs) return null;
     return safetyNumber(
       { userId: this.userId, accountKey: fromBase64Url(mine.key) },
@@ -351,6 +412,36 @@ export class E2eeClient {
     return "ready";
   }
 
+  /**
+   * Sets this device up when the account was set up on one that's gone (a new phone, the app
+   * installed again). It makes a new account key, which takes the password, so every other device
+   * stops being able to read new messages and contacts are told the security code changed.
+   */
+  takeOver(confirm: { password: string; code?: string }): Promise<DeviceState> {
+    return this.serial(async () => {
+      if (this.state !== "needs-approval") return this.state ?? "unavailable";
+      const { publicKey } = await this.engine.createAccountIdentity();
+      await this.api.request("POST", "/e2ee/account-key/reset", {
+        ...confirm,
+        publicKey: b64(publicKey),
+      });
+      const { accountKeyVersion } = await this.api.request<{ accountKeyVersion: number | null }>(
+        "GET",
+        "/e2ee/devices",
+      );
+      await this.writeJson(`trust:${this.userId}`, {
+        version: accountKeyVersion ?? 1,
+        key: b64(publicKey),
+      } satisfies PinnedKey);
+      this.state = await this.setUp();
+      if (this.state === "ready") {
+        await this.topUpKeyPackages();
+        await this.pull();
+      }
+      return this.state;
+    });
+  }
+
   private requireReady() {
     if (this.state !== "ready") {
       throw new E2eeNotice("not-ready", "Set this device up for encrypted chats first.");
@@ -374,16 +465,24 @@ export class E2eeClient {
   openDm(recipientId: string): Promise<string> {
     return this.serial(async () => {
       this.requireReady();
-      const state = await this.api.request<EncryptedGroupState>("POST", "/e2ee/channels", {
-        recipientId,
-      });
+      const state = await this.api
+        .request<EncryptedGroupState>("POST", "/e2ee/channels", { recipientId })
+        .catch((err) => {
+          throw err instanceof E2eeRequestError && err.code === "NOT_SET_UP"
+            ? notSetUpNotice()
+            : err;
+        });
       const channelId = state.channelId;
-      if ((await this.engine.epoch(channelId)) !== null) return channelId;
-      if (state.epoch !== null) {
-        // The other side made the group: this device's welcome is waiting.
-        await this.pull();
-      } else {
-        await this.createGroup(channelId, recipientId);
+      const me = (await this.engine.identity())?.deviceId;
+      const inIt = state.devices.some((d) => d.deviceId === me);
+      const theyAre = state.devices.some((d) => d.userId === recipientId);
+      const whole = state.epoch !== null && inIt && theyAre;
+      if (whole && (await this.engine.epoch(channelId)) !== null) return channelId;
+      // The other side may have made the group (again): this device's welcome is waiting.
+      if (state.epoch !== null) await this.pull();
+      await this.requireNotHeld(channelId);
+      if (!whole || (await this.engine.epoch(channelId)) === null) {
+        await this.createGroup(channelId, recipientId, state.epoch !== null);
       }
       if ((await this.engine.epoch(channelId)) === null) {
         throw new E2eeNotice("not-in-chat", "This chat isn't ready on this device yet.");
@@ -394,19 +493,44 @@ export class E2eeClient {
     });
   }
 
-  private async createGroup(channelId: string, recipientId: string) {
+  /** Whether this device can send in a chat, or has to open it again first (`openDm`). */
+  async isIn(channelId: string): Promise<boolean> {
+    return (await this.engine.epoch(channelId)) !== null;
+  }
+
+  private async requireNotHeld(channelId: string) {
+    if (await this.store.get(`held:${channelId}`)) throw keyChangedNotice();
+  }
+
+  /** Starts a chat's keys over, after someone in it changed phones. Saved messages stay. */
+  private async restart(channelId: string) {
+    const other = (await this.engine.members(channelId)).find((m) => m.userId !== this.userId);
+    if (!other) throw new E2eeNotice("not-in-chat", "This device isn't part of that chat.");
+    await this.createGroup(channelId, other.userId, true);
+  }
+
+  private async createGroup(channelId: string, recipientId: string, replace = false) {
+    const keyWas = this.refusedKeyOf;
+    this.refusedKeyOf = null;
+    try {
+      await this.makeGroup(channelId, recipientId, replace);
+    } catch (err) {
+      // Their device is signed by a key this one hasn't accepted yet.
+      if (this.refusedKeyOf === recipientId) throw keyChangedNotice();
+      throw err;
+    } finally {
+      this.refusedKeyOf ??= keyWas;
+    }
+  }
+
+  private async makeGroup(channelId: string, recipientId: string, replace: boolean) {
     const claimed = await this.api.request<ClaimedKeyPackages>("POST", "/e2ee/key-packages/claim", {
       userIds: [recipientId],
     });
     if (!claimed.packages.some((p) => p.userId === recipientId)) {
-      throw new E2eeNotice(
-        "they-are-not-set-up",
-        "They haven't set up encrypted chats yet. You can message them once they open Realm.",
-      );
+      throw notSetUpNotice();
     }
-    if (await this.keyChanged(recipientId)) {
-      throw new E2eeNotice("key-changed", "Their security code changed. Check it with them first.");
-    }
+    if (await this.keyChanged(recipientId)) throw keyChangedNotice();
     // Every KeyPackage's certificate is checked by the engine before the device is added.
     const change = await this.engine.createGroup(
       channelId,
@@ -415,10 +539,12 @@ export class E2eeClient {
         deviceId: p.deviceId,
         keyPackage: fromBase64Url(p.keyPackage),
       })),
+      { replace },
     );
     try {
       await this.api.request("POST", `/e2ee/channels/${channelId}/group`, {
         welcomes: change.welcomes.map((w) => ({ deviceId: w.deviceId, welcome: b64(w.welcome) })),
+        ...(replace ? { replace } : {}),
       });
       await this.engine.commitAccepted(channelId);
     } catch (err) {
@@ -433,6 +559,7 @@ export class E2eeClient {
   private async post(channelId: string, event: ChatEvent): Promise<EncryptedSent> {
     const payload = utf8Bytes(JSON.stringify(event));
     for (let attempt = 0; ; attempt++) {
+      await this.requireNotHeld(channelId);
       const sealed = await this.engine.encryptMessage(channelId, payload);
       try {
         return await this.api.request<EncryptedSent>(
@@ -445,8 +572,15 @@ export class E2eeClient {
           },
         );
       } catch (err) {
-        if (!isCode(err, "EPOCH_STALE") || attempt >= 2) throw err;
-        await this.pull();
+        if (attempt >= 2) throw err;
+        if (isCode(err, "EPOCH_STALE")) {
+          await this.pull();
+        } else if (isCode(err, "GROUP_ENDED")) {
+          // Someone's phone is gone from the chat. What it sent before is fetched first.
+          await this.pull();
+          await this.requireNotHeld(channelId);
+          await this.restart(channelId);
+        } else throw err;
       }
     }
   }
@@ -477,6 +611,8 @@ export class E2eeClient {
     text: string,
     replyTo?: string,
     id: string = newMessageId(),
+    /** Disappearing messages: how many seconds it lasts. */
+    lasts?: number | null,
   ): Promise<ChatMessage> {
     return this.serial(async () => {
       this.requireReady();
@@ -491,6 +627,7 @@ export class E2eeClient {
         id,
         text: before?.text ?? text,
         ...((before?.replyTo ?? replyTo) ? { replyTo: before?.replyTo ?? replyTo } : {}),
+        ...((before ? before.lasts : lasts) ? { lasts: before ? before.lasts : lasts } : {}),
       });
       const at = new Date(this.now()).toISOString();
       await this.change(channelId, (c) =>
@@ -627,12 +764,25 @@ export class E2eeClient {
         await this.writeJson("problems", ((await this.readJson<number>("problems")) ?? 0) + 1);
       }
     };
+    // Behind someone's new key: what the chat as it is now can't open is kept until it's accepted.
+    const held = await this.readJson<Held>(`held:${channelId}`);
+    if (held && envelope.kind === "welcome") {
+      await this.hold(held.userId, envelope);
+      return false;
+    }
     try {
       const bytes = fromBase64Url(envelope.ciphertext);
       if (envelope.kind === "welcome") {
-        // The chat it belongs to is what the welcome itself says, not the server's label.
-        const joined = await this.engine.joinFromWelcome(bytes);
-        await this.saveChat(await this.loadChat(joined));
+        this.refusedKeyOf = null;
+        try {
+          // The chat it belongs to is what the welcome itself says: it has to match the label.
+          const joined = await this.engine.joinFromWelcome(bytes, channelId);
+          await this.saveChat(await this.loadChat(joined));
+        } catch (err) {
+          if (!this.refusedKeyOf) throw err;
+          await this.hold(this.refusedKeyOf, envelope);
+          return false;
+        }
         return true;
       }
       const incoming = await this.engine.processIncoming(channelId, bytes);
@@ -660,6 +810,10 @@ export class E2eeClient {
         }),
       );
     } catch {
+      if (held) {
+        await this.hold(held.userId, envelope);
+        return false;
+      }
       await problem();
     }
     return false;
@@ -669,6 +823,24 @@ export class E2eeClient {
 
   async chat(channelId: string): Promise<ChatState | null> {
     return this.readJson<ChatState>(`chat:${channelId}`);
+  }
+
+  /**
+   * Removes the disappearing messages whose time is up, from this device too (the server never
+   * had them). Returns the chats that changed.
+   */
+  dropExpired(): Promise<string[]> {
+    return this.serial(async () => {
+      const changed: string[] = [];
+      for (const channelId of await this.chats()) {
+        const before = await this.loadChat(channelId);
+        const after = dropExpired(before, this.now());
+        if (after === before) continue;
+        await this.saveChat(after);
+        changed.push(channelId);
+      }
+      return changed;
+    });
   }
 
   async chats(): Promise<string[]> {

@@ -396,11 +396,15 @@ export class TsMlsEngine implements CryptoEngine {
     };
   }
 
-  createGroup(groupId: GroupId, members: DeviceKeyPackage[]): Promise<GroupChange> {
+  createGroup(
+    groupId: GroupId,
+    members: DeviceKeyPackage[],
+    { replace = false }: { replace?: boolean } = {},
+  ): Promise<GroupChange> {
     return this.run(async () => {
       if (!SNOWFLAKE.test(groupId)) throw new Error("invalid group id");
       if (members.length === 0) throw new Error("a chat needs someone else in it");
-      if (await this.loadGroup(groupId)) throw new Error("already in this group");
+      if (!replace && (await this.loadGroup(groupId))) throw new Error("already in this group");
       const cs = await this.cs();
       const proposals = await this.addProposals(members);
       const mine = await this.newKeyPackage();
@@ -453,7 +457,11 @@ export class TsMlsEngine implements CryptoEngine {
     return this.run(() => this.store.delete(`pending:${group}`));
   }
 
-  joinFromWelcome(welcomeBytes: Bytes): Promise<GroupId> {
+  private people(state: ClientState): string {
+    return [...new Set(this.memberList(state).map((m) => m.userId))].sort().join(",");
+  }
+
+  joinFromWelcome(welcomeBytes: Bytes, expected?: GroupId): Promise<GroupId> {
     return this.run(async () => {
       const cs = await this.cs();
       const decoded = decodeMlsMessage(welcomeBytes, 0)?.[0];
@@ -483,6 +491,13 @@ export class TsMlsEngine implements CryptoEngine {
         );
         const groupId = ascii(state.groupContext.groupId);
         if (!SNOWFLAKE.test(groupId)) throw new Error("invalid group id");
+        if (expected !== undefined && groupId !== expected) {
+          throw new Error("this welcome is for another chat");
+        }
+        const before = await this.loadGroup(groupId).catch(() => null);
+        if (before && this.people(before) !== this.people(state)) {
+          throw new Error("this welcome is for other people");
+        }
         await this.saveGroup(groupId, state);
         // A KeyPackage is single-use: its private half is deleted once it has been used.
         await this.store.delete(`kp:${ref}`);

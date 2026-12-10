@@ -461,7 +461,7 @@ export class MusicService {
         .from(users)
         .where(eq(users.id, userId))
         .limit(1);
-      if (me?.role !== "admin") throw notFound("Sound");
+      if (me?.role !== "admin" && me?.role !== "owner") throw notFound("Sound");
     }
     if (!row.hiddenAt) {
       await this.db.update(sounds).set({ hiddenAt: new Date() }).where(eq(sounds.id, id));

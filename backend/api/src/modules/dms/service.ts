@@ -1,14 +1,18 @@
 import {
   type Conversation,
+  disappearLabel,
+  has,
   isMinor,
   Limits,
   type MessagePreview,
   type OpenDmBody,
+  Permission,
   type UpdateConversationBody,
 } from "@realm/contracts";
-import { alias, and, asc, eq, inArray, isNull, ne, schema, sql } from "@realm/db";
+import { alias, and, asc, eq, inArray, isNotNull, isNull, ne, schema, sql } from "@realm/db";
 import type { Deps } from "../../deps";
 import { AppError, badRequest, forbidden, notFound } from "../../lib/errors";
+import { alive, isAlive } from "../../lib/message-alive";
 import { summaryColumns, toChannel, toUserSummary } from "../../lib/serialize-spaces";
 import { followsActively } from "../social/access";
 import { blockedEitherWay, roomAccess } from "../spaces/access";
@@ -231,7 +235,7 @@ export class ConversationsService {
         and(
           inArray(messages.channelId, ids),
           ne(messages.authorId, userId),
-          isNull(messages.deletedAt),
+          alive(),
           sql`${messages.type}::text not like 'system_%'`,
           sql`(${readStates.lastReadMessageId} is null or ${messages.id} > ${readStates.lastReadMessageId})`,
         ),
@@ -240,7 +244,9 @@ export class ConversationsService {
 
     const conversations = mine.map(
       ({ channel, pinnedAt, requestedAt }): Conversation & { pinnedAt: Date | null } => {
-        const row = last.find((m) => m.id === channel.lastMessageId);
+        const row = last.find(
+          (m) => m.id === channel.lastMessageId && (isAlive(m) || !m.expiresAt),
+        );
         const attached = row ? files.filter((f) => f.messageId === row.id) : [];
         const others = people.filter((p) => p.channelId === channel.id);
         // Someone who hasn't accepted your request doesn't show you they've read it.
@@ -261,6 +267,7 @@ export class ConversationsService {
           unread: unreadRows.find((u) => u.channelId === channel.id)?.n ?? 0,
           awaiting: channel.type === "dm" && waiting.size > 0,
           colour: (channel.colour as Conversation["colour"]) ?? null,
+          disappearAfter: channel.disappearAfter,
           pinnedAt,
         };
       },
@@ -305,7 +312,11 @@ export class ConversationsService {
   private async systemMessage(
     channel: ChannelRow,
     authorId: bigint,
-    type: "system_channel_rename" | "system_recipient_add" | "system_recipient_remove",
+    type:
+      | "system_channel_rename"
+      | "system_recipient_add"
+      | "system_recipient_remove"
+      | "system_disappear",
     content: string,
     mention?: bigint,
   ) {
@@ -467,6 +478,47 @@ export class ConversationsService {
         .update(channels)
         .set({ colour: body.colour ?? null })
         .where(eq(channels.id, channelId));
+      await this.announce(channelId, ctx.recipients, "CHANNEL_UPDATE");
+    }
+    const lasts = body.disappearAfter;
+    if (lasts !== undefined && lasts !== ctx.channel.disappearAfter) {
+      // Not while it's still a request, and not across a block: it's a change for both of you.
+      if (ctx.channel.type === "dm") {
+        const waiting = await this.db
+          .select({ userId: channelRecipients.userId })
+          .from(channelRecipients)
+          .where(
+            and(
+              eq(channelRecipients.channelId, channelId),
+              isNotNull(channelRecipients.requestedAt),
+            ),
+          );
+        if (waiting.length) {
+          throw badRequest(
+            "BAD_REQUEST",
+            "You can turn on disappearing messages once the message request is accepted.",
+          );
+        }
+      }
+      if (!has(ctx.permissions, Permission.SEND_MESSAGES)) {
+        throw new AppError(403, "BLOCKED", "You can't change this conversation.");
+      }
+      await this.db
+        .update(channels)
+        .set({ disappearAfter: lasts })
+        .where(eq(channels.id, channelId));
+      // Said in the chat, so nobody's messages start disappearing without them knowing. (An
+      // encrypted chat says it on its own screen: the server puts no words in it.)
+      if (ctx.channel.encryption === "none") {
+        await this.systemMessage(
+          ctx.channel,
+          userId,
+          "system_disappear",
+          lasts
+            ? `set messages to disappear after ${disappearLabel(lasts)}`
+            : "turned off disappearing messages",
+        );
+      }
       await this.announce(channelId, ctx.recipients, "CHANNEL_UPDATE");
     }
     if (body.name !== undefined) {

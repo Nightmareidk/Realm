@@ -1,5 +1,6 @@
 import {
   AgeCheckBody,
+  AppealBody,
   AuthResult,
   ageInYears,
   ChangePasswordBody,
@@ -29,6 +30,7 @@ import { toSelfUser, toSessionInfo } from "../../lib/serialize";
 import { revokeAllSessions, revokeSession, SESSION_COOKIE } from "../../lib/sessions";
 import { authOf, requireAuth, sessionCookieOptions } from "../../plugins/context";
 import { checkLimit, enforceLimit } from "../../plugins/security";
+import { BanService } from "../admin/bans";
 import { AuthService } from "./service";
 
 const { sessions } = schema;
@@ -148,6 +150,13 @@ export const authRoutes =
       { schema: { body: LoginCodeBody, response: { 200: AuthResult } } },
       async (req, reply) => issue(req, reply, await service.loginWithCode(req.body, req.client)),
     );
+
+    // Banned, and think it's a mistake: the token came with the sign-in that was refused.
+    app.post("/appeal", { schema: { body: AppealBody } }, async (req, reply) => {
+      await enforceLimit(deps, Limits.appeal, req.ip);
+      await new BanService(deps).appeal(req.body.token, req.body.text);
+      return reply.status(204).send();
+    });
 
     app.post("/logout", { preHandler: requireAuth }, async (req, reply) => {
       const auth = authOf(req);

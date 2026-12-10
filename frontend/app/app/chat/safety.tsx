@@ -47,10 +47,11 @@ export default function SafetyCode() {
   );
 
   async function accept() {
-    if (!e2ee.client || !userId) return;
+    if (!e2ee.client || !userId || !code) return;
     setAccepting(true);
     try {
-      await e2ee.client.acceptKeyChange(userId);
+      // The code that was on screen: if it changed meanwhile, the new one shows instead.
+      await e2ee.client.acceptKeyChange(userId, code);
       await load();
     } finally {
       setAccepting(false);

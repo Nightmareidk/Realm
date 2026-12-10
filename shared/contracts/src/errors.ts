@@ -34,6 +34,8 @@ export const ErrorCode = z.enum([
   "TOKEN_SUPERSEDED",
   "SESSION_EXPIRED",
   "ACCOUNT_SUSPENDED",
+  /** Realm's staff pages need two-step sign-in switched on first. */
+  "STAFF_TWO_STEP",
   /** The password was right; now the code from the authenticator app (or a backup code). */
   "MFA_REQUIRED",
   // social
@@ -49,6 +51,10 @@ export const ErrorCode = z.enum([
   "SLOWMODE",
   "COMMENTS_OFF",
   "CLIENT_OUTDATED",
+  /** An encrypted chat lost a device it needs (a new phone): set it up again, then retry. */
+  "GROUP_ENDED",
+  /** They have no device set up for encrypted chats yet. */
+  "NOT_SET_UP",
   // spaces
   "INVITE_EXPIRED",
   "INVITE_USED_UP",

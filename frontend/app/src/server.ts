@@ -57,6 +57,8 @@ export class ApiError extends Error {
     message: string,
     readonly fields: FieldErrors = {},
     readonly retryAfter?: number,
+    /** More from the server, for the few errors that say more (a ban and how to appeal). */
+    readonly details?: unknown,
   ) {
     super(message);
     this.name = "ApiError";
@@ -103,7 +105,7 @@ function toApiError(res: Response, data: unknown): ApiError {
     );
   }
   if (body.code === "INTERNAL") return new ApiError(res.status, body.code, DOWN);
-  return new ApiError(res.status, body.code, body.message, fields, retryAfter);
+  return new ApiError(res.status, body.code, body.message, fields, retryAfter, body.details);
 }
 
 /**
@@ -111,7 +113,7 @@ function toApiError(res: Response, data: unknown): ApiError {
  * browser preview stands in for the Android app.
  */
 export const CLIENT_PLATFORM = Platform.OS === "web" ? "android" : Platform.OS;
-export const CLIENT_VERSION = "0.1.2";
+export const CLIENT_VERSION = Constants.expoConfig?.version ?? "0.1.5";
 const CLIENT = `${CLIENT_PLATFORM}/${CLIENT_VERSION}`;
 
 /**

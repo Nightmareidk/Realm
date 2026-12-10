@@ -8,6 +8,7 @@ import {
   sessionCookie,
   type TestContext,
 } from "../../test/helpers";
+import { MessagesService } from "../spaces/messages";
 
 let t: TestContext;
 
@@ -418,5 +419,93 @@ describe("direct messages", () => {
     expect(
       (await call(noor.cookie, "GET", `/channels/${dm.id}/messages`)).json().messages[0].opened,
     ).toBe(true);
+  });
+});
+
+describe("disappearing messages", () => {
+  it("turns on for both, removes messages when their time is up, and keeps reported ones", async () => {
+    const a = await person();
+    const b = await person();
+    const c = await person();
+    await together(a, b);
+    const dm = (
+      await call(a.cookie, "POST", "/users/@me/channels", { recipientIds: [b.id] })
+    ).json();
+    expect(dm.disappearAfter).toBeNull();
+    const say = async (who: { cookie: string }, content: string) =>
+      (await call(who.cookie, "POST", `/channels/${dm.id}/messages`, { content })).json();
+    const kept = await say(a, "this one stays");
+    expect(kept.expiresAt).toBeNull();
+
+    const url = `/users/@me/channels/${dm.id}`;
+    expect((await call(a.cookie, "PATCH", url, { disappearAfter: 42 })).statusCode).toBe(400);
+    expect((await call(c.cookie, "PATCH", url, { disappearAfter: 3600 })).statusCode).toBe(404);
+    const on = await call(a.cookie, "PATCH", url, { disappearAfter: 3600 });
+    expect(on.json().disappearAfter).toBe(3600);
+    expect((await call(b.cookie, "GET", url)).json().disappearAfter).toBe(3600);
+
+    const going = await say(a, "gone soon");
+    const bad = await say(a, "something nasty");
+    const reply = (
+      await call(b.cookie, "POST", `/channels/${dm.id}/messages`, {
+        content: "a reply",
+        replyToId: going.id,
+      })
+    ).json();
+    expect(Date.parse(going.expiresAt) - Date.now()).toBeGreaterThan(3_500_000);
+    const reported = await call(b.cookie, "POST", "/reports", {
+      targetType: "message",
+      targetId: bad.id,
+      reason: "harassment",
+    });
+    expect(reported.statusCode).toBeLessThan(300);
+
+    // An hour goes by, for these two.
+    for (const m of [going, bad]) {
+      await t.deps.db
+        .update(schema.messages)
+        .set({ expiresAt: new Date(Date.now() - 1000) })
+        .where(eq(schema.messages.id, BigInt(m.id)));
+    }
+    const list = async () =>
+      (await call(b.cookie, "GET", `/channels/${dm.id}/messages`)).json().messages as {
+        type: string;
+        content: string;
+        replyTo: { content: string | null } | null;
+      }[];
+    const words = (await list()).map((m) => m.content);
+    expect(words).toEqual(["a reply", "set messages to disappear after 1 hour", "this one stays"]);
+    expect((await list())[0]?.replyTo?.content).toBeNull();
+    expect(
+      (await call(b.cookie, "GET", `/channels/${dm.id}/messages`)).json().messages[1].type,
+    ).toBe("system_disappear");
+    // No reacting to, editing or pinning what's gone.
+    expect((await call(a.cookie, "PUT", `/channels/${dm.id}/pins/${going.id}`)).statusCode).toBe(
+      404,
+    );
+
+    const sweep = new MessagesService(t.deps);
+    expect(await sweep.sweepExpired()).toBe(1);
+    const row = async (id: string) =>
+      (
+        await t.deps.db
+          .select()
+          .from(schema.messages)
+          .where(eq(schema.messages.id, BigInt(id)))
+      )[0];
+    expect((await row(going.id))?.content).toBeNull();
+    // The reported one is still there for whoever looks at the report, then goes too.
+    expect((await row(bad.id))?.content).toBe("something nasty");
+    await t.deps.db
+      .update(schema.reports)
+      .set({ status: "actioned" })
+      .where(eq(schema.reports.targetId, BigInt(bad.id)));
+    expect(await sweep.sweepExpired()).toBe(1);
+    expect((await row(bad.id))?.content).toBeNull();
+    expect((await row(reply.id))?.content).toBe("a reply");
+
+    const off = await call(b.cookie, "PATCH", url, { disappearAfter: null });
+    expect(off.json().disappearAfter).toBeNull();
+    expect((await say(a, "stays again")).expiresAt).toBeNull();
   });
 });

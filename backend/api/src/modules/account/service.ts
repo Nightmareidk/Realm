@@ -22,6 +22,7 @@ import {
 } from "@realm/server-core";
 import type { Deps } from "../../deps";
 import { AppError, badRequest, rateLimited } from "../../lib/errors";
+import { alive } from "../../lib/message-alive";
 import { type ClientContext, revokeAllSessions } from "../../lib/sessions";
 import { deletionScheduledEmail, twoStepChangedEmail } from "../auth/emails";
 
@@ -307,11 +308,16 @@ export class AccountService {
     const due = await this.db
       .select({ id: users.id })
       .from(users)
-      .where(and(eq(users.status, "deactivated"), lt(users.deletionScheduledAt, now)))
+      .where(
+        and(
+          inArray(users.status, ["deactivated", "suspended"]),
+          lt(users.deletionScheduledAt, now),
+        ),
+      )
       .limit(50);
     for (const { id } of due) {
       try {
-        await this.erase(id);
+        await this.erase(id, now);
       } catch (err) {
         this.deps.logger.error({ err, userId: id.toString() }, "account deletion failed");
       }
@@ -319,7 +325,7 @@ export class AccountService {
     return due.length;
   }
 
-  private async erase(userId: bigint) {
+  private async erase(userId: bigint, at: Date) {
     const placeholder = await hashPassword(randomToken());
     await this.db.transaction(async (tx) => {
       const [claimed] = await tx
@@ -328,6 +334,7 @@ export class AccountService {
           status: "deleted",
           deletedAt: new Date(),
           deletionScheduledAt: null,
+          bannedUntil: null,
           username: `deleted_${userId}`,
           displayName: "Deleted account",
           email: `deleted+${userId}@deleted.invalid`,
@@ -349,10 +356,41 @@ export class AccountService {
           mfaEnabledAt: null,
           mfaLastStep: null,
         })
-        .where(and(eq(users.id, userId), eq(users.status, "deactivated")))
+        .where(
+          and(
+            eq(users.id, userId),
+            inArray(users.status, ["deactivated", "suspended"]),
+            // Still due: not signed back in to, or let back in by staff, a moment ago.
+            lt(users.deletionScheduledAt, at),
+          ),
+        )
         .returning({ id: users.id });
       if (!claimed) return;
       const now = new Date();
+      // Spaces a wiped account still owned: the longest-standing member takes over, or it closes.
+      const owned = await tx
+        .select({ id: communities.id })
+        .from(communities)
+        .where(and(eq(communities.ownerId, userId), isNull(communities.deletedAt)));
+      for (const space of owned) {
+        const [heir] = await tx
+          .select({ id: communityMembers.userId })
+          .from(communityMembers)
+          .innerJoin(users, eq(users.id, communityMembers.userId))
+          .where(
+            and(
+              eq(communityMembers.communityId, space.id),
+              ne(communityMembers.userId, userId),
+              eq(users.status, "active"),
+            ),
+          )
+          .orderBy(communityMembers.joinedAt)
+          .limit(1);
+        await tx
+          .update(communities)
+          .set(heir ? { ownerId: heir.id } : { deletedAt: now })
+          .where(eq(communities.id, space.id));
+      }
       await tx
         .update(posts)
         .set({ deletedAt: now })
@@ -509,7 +547,7 @@ export class AccountService {
         sentAt: messages.createdAt,
       })
       .from(messages)
-      .where(and(eq(messages.authorId, userId), isNull(messages.deletedAt)))
+      .where(and(eq(messages.authorId, userId), alive()))
       .limit(50_000);
     const str = (v: unknown): unknown =>
       typeof v === "bigint"

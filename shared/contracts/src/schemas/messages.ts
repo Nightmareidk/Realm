@@ -13,6 +13,7 @@ export const MessageType = z.enum([
   "system_channel_rename",
   "system_recipient_add",
   "system_recipient_remove",
+  "system_disappear",
 ]);
 export type MessageType = z.infer<typeof MessageType>;
 
@@ -51,6 +52,8 @@ export const Message = z
     hidden: z.boolean(),
     editedAt: IsoDateTime.nullable(),
     createdAt: IsoDateTime,
+    /** When it disappears, in a chat with disappearing messages on (left out: it stays). */
+    expiresAt: IsoDateTime.nullable().optional(),
     /** Echo of the client's nonce, for reconciling optimistic sends. */
     nonce: z.string().nullable(),
     /**

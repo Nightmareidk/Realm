@@ -18,6 +18,8 @@ export const ChatEvent = z.discriminatedUnion("type", [
     id: ChatMessageId,
     text: z.string().min(1).max(Limits.message.max),
     replyTo: ChatMessageId.optional(),
+    /** Disappearing messages: how many seconds it lasts, counted from when it was sent. */
+    lasts: z.number().int().min(60).max(31_536_000).optional(),
   }),
   /** Only the person who wrote a message may edit or delete it; receivers check the sender. */
   z.object({

@@ -25,13 +25,22 @@ export function AppScreen({ children, max = 680 }: { children: ReactNode; max?: 
 }
 
 /** A pushed screen's top bar: back, a title, and room for one action on the right. */
-export function TopBar({ title, right }: { title?: string; right?: ReactNode }) {
+export function TopBar({
+  title,
+  right,
+  bare,
+}: {
+  title?: string;
+  right?: ReactNode;
+  /** Over a picture: no line under it. */
+  bare?: boolean;
+}) {
   const { t } = useTheme();
   const s = useStyles(make);
   const router = useRouter();
   const insets = useSafeAreaInsets();
   return (
-    <View style={[s.top, { paddingTop: insets.top + 4 }]}>
+    <View style={[s.top, { paddingTop: insets.top + 4 }, bare && { borderBottomWidth: 0 }]}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Back"

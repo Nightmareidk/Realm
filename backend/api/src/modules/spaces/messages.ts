@@ -13,9 +13,24 @@ import {
   type ReadState,
   VIEW_ONCE_SECONDS,
 } from "@realm/contracts";
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, schema, sql } from "@realm/db";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  ne,
+  schema,
+  sql,
+} from "@realm/db";
 import type { Deps } from "../../deps";
 import { AppError, badRequest, forbidden, notFound } from "../../lib/errors";
+import { alive } from "../../lib/message-alive";
 import { noScanner } from "../../lib/scanner";
 import {
   MESSAGE_HIDDEN,
@@ -40,6 +55,8 @@ const {
   userSettings,
   messageViews,
   messageHides,
+  postMedia,
+  reports,
 } = schema;
 
 /** At most this many different emoji on one message, and pinned messages in one room. */
@@ -59,7 +76,7 @@ type MessageRow = typeof messages.$inferSelect;
 /**
  * Chat in Space rooms, DMs and group chats. Writes happen here and only here; the gateway just
  * carries the news. Messages are readable by Realm's servers (rooms are never end-to-end
- * encrypted; DMs aren't yet, and say so).
+ * encrypted; a DM can be, in the app, and then its messages never come here).
  */
 export class MessagesService {
   private readonly media: MediaService;
@@ -175,7 +192,7 @@ export class MessagesService {
       .where(
         and(
           eq(messages.channelId, channel.id),
-          isNull(messages.deletedAt),
+          alive(),
           // Not the ones you deleted for yourself.
           sql`not exists (select 1 from ${messageHides} where ${messageHides.userId} = ${userId} and ${messageHides.messageId} = ${messages.id})`,
           q.before ? lt(messages.id, BigInt(q.before)) : undefined,
@@ -354,6 +371,9 @@ export class MessagesService {
             : null,
           flags: held ? MESSAGE_HIDDEN : 0,
           viewLimit: body.viewLimit ?? null,
+          expiresAt: channel.disappearAfter
+            ? new Date(Date.now() + channel.disappearAfter * 1000)
+            : null,
         })
         .returning();
       if (files.length) {
@@ -403,13 +423,7 @@ export class MessagesService {
     const [row] = await this.db
       .select()
       .from(messages)
-      .where(
-        and(
-          eq(messages.id, messageId),
-          eq(messages.channelId, ctx.channel.id),
-          isNull(messages.deletedAt),
-        ),
-      )
+      .where(and(eq(messages.id, messageId), eq(messages.channelId, ctx.channel.id), alive()))
       .limit(1);
     if (!row) throw notFound("Message");
     return { ...ctx, row };
@@ -529,6 +543,64 @@ export class MessagesService {
     return state;
   }
 
+  /**
+   * Disappearing messages whose time is up, removed for good: the words, the photos and files,
+   * and the reactions. One somebody has reported waits (nobody in the chat sees it meanwhile)
+   * until the report has been dealt with.
+   */
+  async sweepExpired(limit = 500): Promise<number> {
+    const due = await this.db
+      .select({ id: messages.id, channelId: messages.channelId })
+      .from(messages)
+      .where(
+        and(
+          isNull(messages.deletedAt),
+          lte(messages.expiresAt, new Date()),
+          sql`not exists (select 1 from ${reports} where ${reports.targetType} = 'message' and ${reports.targetId} = ${messages.id} and ${reports.status} = 'open')`,
+        ),
+      )
+      .orderBy(asc(messages.expiresAt))
+      .limit(limit);
+    if (due.length === 0) return 0;
+    const ids = due.map((d) => d.id);
+    const files = await this.db
+      .select({ id: media.id, key: media.storageKey, variants: media.variants })
+      .from(messageAttachments)
+      .innerJoin(media, eq(media.id, messageAttachments.mediaId))
+      .where(
+        and(
+          inArray(messageAttachments.messageId, ids),
+          // Not one that's also somewhere else.
+          sql`not exists (select 1 from ${postMedia} where ${postMedia.mediaId} = ${media.id})`,
+          sql`not exists (select 1 from message_attachments as other inner join messages as om on om.id = other.message_id where other.media_id = ${media.id} and om.deleted_at is null and om.id not in (${sql.join(
+            ids.map((id) => sql`${id}`),
+            sql`, `,
+          )}))`,
+        ),
+      );
+    await this.db
+      .update(messages)
+      .set({ deletedAt: new Date(), content: null, embed: null, pinnedAt: null, pinnedBy: null })
+      .where(inArray(messages.id, ids));
+    await this.db.delete(messageReactions).where(inArray(messageReactions.messageId, ids));
+    for (const file of files) {
+      try {
+        const keys = [file.key, ...Object.values(file.variants ?? {}).map((v) => v.key)];
+        for (const key of new Set(keys)) await this.deps.storage.delete(key);
+        await this.db.update(media).set({ status: "failed" }).where(eq(media.id, file.id));
+      } catch (err) {
+        this.deps.logger.error({ err, mediaId: file.id.toString() }, "a file wasn't deleted");
+      }
+    }
+    for (const d of due) {
+      await this.deps.bus.publish(`dm:${d.channelId}`, {
+        type: "MESSAGE_DELETE",
+        data: { id: d.id.toString(), channelId: d.channelId.toString() },
+      });
+    }
+    return due.length;
+  }
+
   /** "Delete for you": it leaves your view of the chat; everyone else still has it. */
   async hide(channelId: bigint, messageId: bigint, userId: bigint) {
     const { row } = await this.own(channelId, messageId, userId);
@@ -602,13 +674,7 @@ export class MessagesService {
     const [row] = await this.db
       .select()
       .from(messages)
-      .where(
-        and(
-          eq(messages.id, messageId),
-          eq(messages.channelId, ctx.channel.id),
-          isNull(messages.deletedAt),
-        ),
-      )
+      .where(and(eq(messages.id, messageId), eq(messages.channelId, ctx.channel.id), alive()))
       .limit(1);
     const hidden = row ? (row.flags & MESSAGE_HIDDEN) !== 0 : false;
     if (!row || (hidden && !has(ctx.permissions, Permission.MANAGE_MESSAGES))) {
@@ -677,13 +743,7 @@ export class MessagesService {
       const [{ n } = { n: 0 }] = await this.db
         .select({ n: sql<number>`count(*)::int` })
         .from(messages)
-        .where(
-          and(
-            eq(messages.channelId, row.channelId),
-            isNotNull(messages.pinnedAt),
-            isNull(messages.deletedAt),
-          ),
-        );
+        .where(and(eq(messages.channelId, row.channelId), isNotNull(messages.pinnedAt), alive()));
       if (n >= MAX_PINS) {
         throw badRequest("BAD_REQUEST", `A room holds ${MAX_PINS} pins at most. Unpin one first.`);
       }
@@ -742,7 +802,7 @@ export class MessagesService {
         and(
           eq(messages.channelId, ctx.channel.id),
           isNotNull(messages.pinnedAt),
-          isNull(messages.deletedAt),
+          alive(),
           ne(messages.type, "system_pin"),
         ),
       )

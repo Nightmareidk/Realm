@@ -14,6 +14,7 @@ import {
 import { and, eq, inArray, isNull, or, schema } from "@realm/db";
 import type { Deps } from "../../deps";
 import { AppError, notFound } from "../../lib/errors";
+import { alive } from "../../lib/message-alive";
 import { MESSAGE_HIDDEN, toMediaInfo } from "../../lib/serialize-spaces";
 import { acceptAs, imageSize, sniff } from "../../lib/sniff";
 import { ensureRoom, noteStorage } from "../../lib/storage-guard";
@@ -55,7 +56,7 @@ export class MediaService {
         .from(schema.users)
         .where(eq(schema.users.id, userId))
         .limit(1);
-      if (me?.role !== "admin") throw notFound("Upload");
+      if (me?.role !== "admin" && me?.role !== "owner") throw notFound("Upload");
       if (body.kind !== "audio" && body.kind !== "video") {
         throw invalid("Library tracks are songs: an MP3, M4A, or MP4.");
       }
@@ -251,7 +252,7 @@ export class MediaService {
       })
       .from(messageAttachments)
       .innerJoin(messages, eq(messages.id, messageAttachments.messageId))
-      .where(and(eq(messageAttachments.mediaId, row.id), isNull(messages.deletedAt)))
+      .where(and(eq(messageAttachments.mediaId, row.id), alive()))
       .limit(5);
     for (const use of uses) {
       try {

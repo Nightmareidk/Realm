@@ -184,13 +184,16 @@ export async function playSound(
 ) {
   const mine = ++turn;
   clearTimer();
+  // Choosing a part of the song that's already playing: jump to it, rather than load it again
+  // (which cuts the sound out for a moment on every drag).
+  const loaded = key.startsWith("part:") && now?.key === key && now.sound.id === s.id;
   now = { key, sound: s, startMs, playMs, from, paused: false, queue, at };
   emit();
   try {
     if (!player) player = Platform.OS === "web" ? browserPlayer() : createVideoPlayer(null);
     const p = player;
     p.pause();
-    await p.replaceAsync(source(s));
+    if (!loaded) await p.replaceAsync(source(s));
     if (mine !== turn) return;
     p.muted = false;
     p.loop = false;

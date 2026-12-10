@@ -153,6 +153,8 @@ export const channels = pgTable(
     encryption: encryption().notNull().default("none"),
     /** A conversation's colour, shared by everyone in it (one of the theme accents). */
     colour: text(),
+    /** Disappearing messages: how many seconds new messages last. Null when off. */
+    disappearAfter: integer(),
     lastMessageId: id(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

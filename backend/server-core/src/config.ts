@@ -62,7 +62,9 @@ const Env = z.object({
    * End-to-end encrypted DMs (docs/E2EE.md phase 2). Off by default: the prototype engine has
    * not been audited, so this is for the test server only until phase 5.
    */
-  REALM_E2EE_DMS: z.enum(["on", "off"]).default("off"),
+  REALM_E2EE_DMS: z.enum(["on", "testers", "off"]).default("off"),
+  /** With "testers": the account ids (comma-separated) that get encrypted chats. */
+  REALM_E2EE_TESTERS: z.string().default(""),
   /**
    * Object storage for uploads, any S3-compatible service. Cloudflare R2:
    * S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com, S3_REGION=auto. Unset in

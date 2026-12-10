@@ -402,10 +402,19 @@ export class E2eeService {
     const user = await this.account.user(auth.userId);
     await this.account.confirm(user, body, client);
 
+    // A new phone asking is still waiting to be confirmed, and stays: it confirms itself with the
+    // new key. Every confirmed device is out.
+    const mine = await this.sessionDevice(auth);
     const alive = await this.db
       .select({ id: devices.id })
       .from(devices)
-      .where(and(eq(devices.userId, auth.userId), ne(devices.status, "revoked")));
+      .where(
+        and(
+          eq(devices.userId, auth.userId),
+          ne(devices.status, "revoked"),
+          mine?.status === "pending" ? ne(devices.id, mine.id) : undefined,
+        ),
+      );
     const ended = await this.revokeDevices(
       auth.userId,
       alive.map((d) => d.id),

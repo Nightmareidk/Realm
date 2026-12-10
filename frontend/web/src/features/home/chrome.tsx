@@ -149,8 +149,8 @@ export function HomeFooter() {
         ))}
       </div>
       <p className="mx-auto mt-16 max-w-[90rem] border-t border-[rgb(255_255_255_/_0.07)] pt-6 text-sm text-[var(--home-ink-2)]">
-        © 2026 Realm. Early access. Direct messages aren't end-to-end encrypted yet; they will be
-        before public launch.
+        © 2026 Realm. Early access. Direct messages aren't end-to-end encrypted unless the chat says
+        so.
       </p>
     </footer>
   );

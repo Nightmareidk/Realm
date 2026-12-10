@@ -9,6 +9,8 @@
  *   pnpm exec tsx scripts/e2ee-buddy.ts read                       fetch and show the chat
  *   pnpm exec tsx scripts/e2ee-buddy.ts reply <text…>
  *   pnpm exec tsx scripts/e2ee-buddy.ts react <n> <emoji> | edit <n> <text…> | unsend <n> | seen
+ *   pnpm exec tsx scripts/e2ee-buddy.ts accept                     accept their changed security code
+ *   pnpm exec tsx scripts/e2ee-buddy.ts newphone                   lose everything, set up again
  *   pnpm exec tsx scripts/e2ee-buddy.ts code                       the security code to compare
  *
  * Its account, session and keys live in realm/.data/e2ee-buddy (not in git). The storage key
@@ -49,7 +51,7 @@ interface Account {
 const headers = (token?: string) => ({
   Accept: "application/json",
   "Content-Type": "application/json",
-  "X-Realm-Client": "android/0.1.0",
+  "X-Realm-Client": "android/0.1.5",
   "X-Realm-Device": "Test buddy",
   ...(token ? { Authorization: `Bearer ${token}` } : {}),
 });
@@ -153,13 +155,25 @@ function show(chat: ChatState, me: string) {
 }
 
 const [command = "whoami", ...args] = process.argv.slice(2);
+/** The buddy gets a new phone: nothing saved, a new sign-in (then `client.takeOver` below). */
+if (command === "newphone") {
+  rmSync(join(HOME, "store"), { recursive: true, force: true });
+  mkdirSync(join(HOME, "store"), { recursive: true });
+  const file = join(HOME, "account.json");
+  const saved = JSON.parse(readFileSync(file, "utf8")) as Account;
+  writeFileSync(file, JSON.stringify({ ...saved, token: "gone" }));
+}
 const me = await account();
 const client = new E2eeClient({
   userId: me.userId,
   transport: { request: (method, path, body) => call(method, path, body, me.token) },
   store: new SealedKeyStore(new Files(), aes256GcmSealer(storageKey())),
 });
-const state = await client.start();
+let state = await client.start();
+if (command === "newphone") {
+  state = await client.takeOver({ password: me.password });
+  say(`new phone: ${state}`);
+}
 if (command === "whoami") {
   say(`@${me.username} (id ${me.userId}), encrypted chats: ${state}`);
 }
@@ -197,6 +211,12 @@ async function chat() {
       );
       const channelId = await client.openDm(them.user.id);
       await client.sendText(channelId, words.join(" "));
+      break;
+    }
+    case "accept": {
+      const chat = await current();
+      const other = chat.messages.find((m) => m.authorId !== me.userId)?.authorId;
+      if (other) await client.acceptKeyChange(other, (await client.safetyNumber(other)) ?? "");
       break;
     }
     case "reply":
@@ -237,4 +257,4 @@ async function chat() {
   show(await current(), me.userId);
 }
 
-if (command !== "whoami") await chat();
+if (command !== "whoami" && command !== "newphone") await chat();

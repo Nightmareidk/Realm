@@ -68,6 +68,11 @@ export const AdminOverview = z
     openReports: z.number().int(),
     pendingVerifications: z.number().int(),
     suspended: z.number().int(),
+    pendingAppeals: z.number().int(),
+    /** Accounts that will be deleted for good when their 30 days are up. */
+    wiping: z.number().int(),
+    /** New accounts on each of the last 14 days, oldest first. */
+    signups: z.array(z.object({ day: z.string(), n: z.number().int() })),
   })
   .meta({ id: "AdminOverview" });
 export type AdminOverview = z.infer<typeof AdminOverview>;
@@ -75,7 +80,7 @@ export type AdminOverview = z.infer<typeof AdminOverview>;
 export const AdminUser = z
   .object({
     user: UserSummary,
-    /** Admins only; moderators see null. */
+    /** Admins see it in full, support staff with the middle hidden, moderators not at all. */
     email: z.string().nullable(),
     status: z.enum(["active", "suspended", "deactivated", "deleted"]),
     accountKind: z.enum(["personal", "business"]),
@@ -87,6 +92,12 @@ export const AdminUser = z
     followers: z.number().int(),
     posts: z.number().int(),
     reportsAgainst: z.number().int(),
+    /** When a ban ends by itself; null is a ban with no end, or no ban. */
+    bannedUntil: IsoDateTime.nullable(),
+    /** Being deleted for good at this time, unless it's stopped first. */
+    deletesAt: IsoDateTime.nullable(),
+    warnings: z.number().int(),
+    twoStep: z.boolean(),
   })
   .meta({ id: "AdminUser" });
 export type AdminUser = z.infer<typeof AdminUser>;
@@ -95,16 +106,141 @@ export const AdminUserList = z.object({ items: z.array(AdminUser) }).meta({ id: 
 
 export const AdminUserQuery = z.object({
   q: z.string().trim().max(80).optional(),
-  filter: z.enum(["all", "verified", "staff", "suspended"]).default("all"),
+  filter: z.enum(["all", "verified", "staff", "suspended", "warned"]).default("all"),
 });
+
+// ── Warnings, bans and appeals ───────────────────────────────────────────────────
+
+/** What someone did, in the words they're shown. */
+export const BAN_RULES = {
+  spam: "Spam",
+  scam: "Scams or fraud",
+  harassment: "Harassment or bullying",
+  hate: "Hate speech",
+  violence: "Violence or threats",
+  nudity: "Nudity or sexual content",
+  child_safety: "Child safety",
+  self_harm: "Promoting self-harm",
+  illegal: "Illegal things",
+  impersonation: "Pretending to be someone else",
+  underage: "Under the age to use Realm",
+  other: "Breaking Realm's rules",
+} as const;
+export const BanRule = z.enum(Object.keys(BAN_RULES) as [keyof typeof BAN_RULES]);
+export type BanRule = z.infer<typeof BanRule>;
+
+/** How long a ban can last. Null has no end, and only admins can give one. */
+export const BAN_DAYS = [1, 7, 30] as const;
+export const BanDays = z.union([z.literal(1), z.literal(7), z.literal(30)]).nullable();
+export type BanDays = z.infer<typeof BanDays>;
+
+const StaffReason = z.string().trim().min(3, "Say why, for the record").max(300);
+/** More about it, shown to the person. */
+const ToThem = z.string().trim().max(500).optional();
+
+export const WarnBody = z
+  .object({ rule: BanRule, message: ToThem, reason: StaffReason })
+  .meta({ id: "WarnBody" });
+export type WarnBody = z.infer<typeof WarnBody>;
+export const AccountBanBody = z
+  .object({ rule: BanRule, days: BanDays, message: ToThem, reason: StaffReason })
+  .meta({ id: "AccountBanBody" });
+export type AccountBanBody = z.infer<typeof AccountBanBody>;
+
+/** Deleting someone's account for good: their username typed out, and a fresh two-step code. */
+export const WipeBody = z
+  .object({
+    username: z.string().trim().min(1).max(40),
+    code: z.string().trim().min(6).max(20),
+    reason: StaffReason,
+  })
+  .meta({ id: "WipeBody" });
+export type WipeBody = z.infer<typeof WipeBody>;
+
+export const AccountActionKind = z.enum(["warning", "ban", "unban", "wipe", "wipe_stopped"]);
+
+/** One step in an account's history with Realm's staff. */
+export const AccountAction = z
+  .object({
+    id: Snowflake,
+    kind: AccountActionKind,
+    rule: BanRule.nullable(),
+    message: z.string().nullable(),
+    until: IsoDateTime.nullable(),
+    by: UserSummary.nullable(),
+    reason: z.string(),
+    createdAt: IsoDateTime,
+    seenAt: IsoDateTime.nullable(),
+    appeal: z
+      .object({
+        text: z.string(),
+        at: IsoDateTime,
+        status: z.enum(["pending", "accepted", "rejected"]),
+        answer: z.string().nullable(),
+      })
+      .nullable(),
+  })
+  .meta({ id: "AccountAction" });
+export type AccountAction = z.infer<typeof AccountAction>;
+
+export const AdminUserDetail = z
+  .object({ account: AdminUser, history: z.array(AccountAction) })
+  .meta({ id: "AdminUserDetail" });
+export type AdminUserDetail = z.infer<typeof AdminUserDetail>;
+
+export const AdminAppeal = z
+  .object({ user: UserSummary, action: AccountAction })
+  .meta({ id: "AdminAppeal" });
+export type AdminAppeal = z.infer<typeof AdminAppeal>;
+export const AdminAppealList = z
+  .object({ items: z.array(AdminAppeal) })
+  .meta({ id: "AdminAppealList" });
+
+export const AppealDecision = z
+  .object({
+    accept: z.boolean(),
+    /** Sent to the person. */
+    answer: z.string().trim().max(500).optional(),
+    reason: StaffReason,
+  })
+  .meta({ id: "AppealDecision" });
+
+/** Sent with ACCOUNT_SUSPENDED once the password or code was right, and only then. */
+export const BanNotice = z
+  .object({
+    rule: z.string(),
+    message: z.string().nullable(),
+    until: IsoDateTime.nullable(),
+    /** Being deleted for good at this time. */
+    deletesAt: IsoDateTime.nullable(),
+    /** Lets them appeal, for an hour; null when they can't (any more). */
+    appealToken: z.string().nullable(),
+    appeal: z.enum(["pending", "accepted", "rejected"]).nullable(),
+    answer: z.string().nullable(),
+  })
+  .meta({ id: "BanNotice" });
+export type BanNotice = z.infer<typeof BanNotice>;
+
+export const AppealBody = z
+  .object({
+    token: z.string().min(20).max(200),
+    text: z.string().trim().min(10, "Tell us a little more").max(1000),
+  })
+  .meta({ id: "AppealBody" });
+
+/** A warning the person hasn't seen yet. */
+export const MyWarning = z
+  .object({ id: Snowflake, rule: z.string(), message: z.string().nullable(), at: IsoDateTime })
+  .meta({ id: "MyWarning" });
+export type MyWarning = z.infer<typeof MyWarning>;
+export const MyWarnings = z.object({ items: z.array(MyWarning) }).meta({ id: "MyWarnings" });
 
 /** What staff can change on an account. Every change needs a reason, kept in the record. */
 export const AdminUserUpdate = z
   .object({
-    status: z.enum(["active", "suspended"]).optional(),
     verified: VerifiedKind.nullable().optional(),
-    /** Admins only. */
-    staff: StaffRole.nullable().optional(),
+    /** The owner only, and never another owner. */
+    staff: StaffRole.exclude(["owner"]).nullable().optional(),
     /** Admins only: may give a reserved name to a verified account. */
     username: Username.optional(),
     reason: z.string().trim().min(3, "Say why, for the record").max(300),
@@ -170,16 +306,24 @@ export const AdminReportList = z
 
 export const ReportDecision = z
   .object({
-    /** Dismiss it, take the content down, or take it down and suspend whoever posted it. */
-    action: z.enum(["dismiss", "remove", "remove_and_suspend"]),
+    /** Dismiss it, take it down, or take it down and also warn or ban whoever posted it. */
+    action: z.enum(["dismiss", "remove", "warn", "ban"]),
+    /** For a warning or a ban. */
+    rule: BanRule.optional(),
+    /** For a ban. */
+    days: BanDays.optional(),
+    message: ToThem,
     reason: z.string().trim().min(3, "Say why, for the record").max(300),
   })
   .meta({ id: "ReportDecision" });
+export type ReportDecision = z.infer<typeof ReportDecision>;
 
 export const StaffAction = z
   .object({
     id: Snowflake,
     actor: UserSummary,
+    /** Whose account it was about, when it was about one. */
+    about: UserSummary.nullable(),
     action: z.string(),
     targetType: z.string(),
     targetId: z.string(),

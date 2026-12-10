@@ -18,7 +18,7 @@ describe("Ask Realm's answers", () => {
     expect(about("How do I turn on notifications?")).toContain("Notifications");
     expect(about("How do I find Spaces?")).toContain("Spaces are group hangouts");
     expect(about("How do voice rooms work?")).toContain("website for now");
-    expect(about("Are my messages encrypted?")).toContain("switched off for now");
+    expect(about("Are my messages encrypted?")).toContain("isn't end-to-end encrypted");
     expect(about("What are Close Friends?")).toContain("Close Friends is a list");
     expect(about("How do I post?")).toContain("Create");
     expect(about("What is a time capsule?")).toContain("sealed");

@@ -65,6 +65,8 @@ function systemLine(m: Message) {
       return `${who} added someone to the chat`;
     case "system_recipient_remove":
       return `${who} left the chat`;
+    case "system_disappear":
+      return `${who} ${m.content}`;
     default:
       return m.content;
   }

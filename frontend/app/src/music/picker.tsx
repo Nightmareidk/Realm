@@ -2,10 +2,9 @@ import type { Sound, SoundList, SoundPick } from "@realm/contracts";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { LinearGradient } from "expo-linear-gradient";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
-  type GestureResponderEvent,
   Linking,
   Modal,
   Platform,
@@ -16,7 +15,17 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
+import Animated, {
+  ReduceMotion,
+  useAnimatedReaction,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { scheduleOnRN } from "react-native-worklets";
 import { Icon } from "../icon";
 import { ApiError, api, mediaSource, resolveUrl, upload } from "../server";
 import { CLIP_MAX_SECONDS } from "../shrink";
@@ -75,7 +84,10 @@ export function MusicPicker({
       onRequestClose={() => (chosen ? setChosen(null) : close())}
       statusBarTranslucent
     >
-      <View style={[s.root, { paddingTop: insets.top + 4, paddingBottom: insets.bottom }]}>
+      {/* A Modal is its own window on Android: gestures inside it need their own root. */}
+      <GestureHandlerRootView
+        style={[s.root, { paddingTop: insets.top + 4, paddingBottom: insets.bottom }]}
+      >
         {chosen ? (
           <PartChooser
             sound={chosen}
@@ -93,7 +105,7 @@ export function MusicPicker({
         ) : (
           <Browse onClose={close} onChoose={setChosen} />
         )}
-      </View>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
@@ -525,7 +537,142 @@ function useShape(id: string, n: number) {
   }, [id, n]);
 }
 
-const BAR_COUNT = 64;
+const BAR_COUNT = 56;
+/** The window is never too thin to grab, however long the song. */
+const MIN_WINDOW = 44;
+
+/**
+ * The song as a strip, with a window over the part that plays. The window moves on the UI
+ * thread, so it stays under the finger however busy the app is: grab it anywhere and it moves
+ * with you; touch elsewhere on the strip and it glides there.
+ */
+function PartStrip({
+  id,
+  total,
+  start,
+  length,
+  onMove,
+  onDone,
+}: {
+  id: string;
+  total: number;
+  start: number;
+  length: number;
+  /** The start, to the second, as it's being dragged. */
+  onMove: (ms: number) => void;
+  onDone: (ms: number) => void;
+}) {
+  const s = useStyles(make);
+  const shape = useShape(id, BAR_COUNT);
+  const [width, setWidth] = useState(0);
+  const span = Math.min(1, length / total);
+  const win = Math.max(MIN_WINDOW, span * width);
+  // How far the window can travel, and how many milliseconds that is.
+  const room = Math.max(0, width - win);
+  const maxStart = Math.max(0, total - length);
+  const x = useSharedValue(0);
+  const grabbed = useSharedValue(0);
+  const held = useSharedValue(0);
+  const busy = useSharedValue(false);
+
+  // Placed by something other than the finger (a new length, the first layout).
+  useEffect(() => {
+    if (busy.value) return;
+    x.value = withSpring(maxStart ? (start / maxStart) * room : 0, {
+      duration: 350,
+      dampingRatio: 1,
+      reduceMotion: ReduceMotion.System,
+    });
+  }, [x, busy, start, maxStart, room]);
+
+  const toMs = (px: number) => {
+    "worklet";
+    return room > 0 ? Math.round(((px / room) * maxStart) / 100) * 100 : 0;
+  };
+
+  useAnimatedReaction(
+    () => (busy.value ? Math.floor(toMs(x.value) / 1000) * 1000 : -1),
+    (second, before) => {
+      if (second >= 0 && second !== before) scheduleOnRN(onMove, second);
+    },
+  );
+
+  const clamp = (px: number) => {
+    "worklet";
+    return Math.max(0, Math.min(room, px));
+  };
+  const pan = Gesture.Pan()
+    // Sideways only: up and down still scrolls the page.
+    .activeOffsetX([-4, 4])
+    .failOffsetY([-14, 14])
+    .onStart((e) => {
+      busy.value = true;
+      held.value = withTiming(1, { duration: 120 });
+      const onWindow = e.x >= x.value - 12 && e.x <= x.value + win + 12;
+      if (!onWindow) x.value = clamp(e.x - win / 2);
+      grabbed.value = x.value - e.translationX;
+    })
+    .onUpdate((e) => {
+      x.value = clamp(grabbed.value + e.translationX);
+    })
+    .onFinalize((_e, ok) => {
+      held.value = withTiming(0, { duration: 160 });
+      if (!busy.value) return;
+      busy.value = false;
+      if (ok || room > 0) scheduleOnRN(onDone, toMs(x.value));
+    });
+  const tap = Gesture.Tap().onEnd((e) => {
+    const to = clamp(e.x - win / 2);
+    x.value = withSpring(to, { duration: 350, dampingRatio: 1 });
+    scheduleOnRN(onDone, toMs(to));
+  });
+
+  const moved = useAnimatedStyle(() => ({
+    transform: [{ translateX: x.value }, { scaleY: 1 + held.value * 0.06 }],
+  }));
+  // The lit bars sit still behind the moving window, which is what makes it look like glass.
+  const still = useAnimatedStyle(() => ({ transform: [{ translateX: -x.value }] }));
+
+  const bars = (lit: boolean) =>
+    shape.map((v, i) => (
+      <View
+        // biome-ignore lint/suspicious/noArrayIndexKey: a fixed strip that never reorders
+        key={i}
+        style={[s.bar, { height: `${Math.round(v * 100)}%` }, lit ? s.barOn : s.barOff]}
+      />
+    ));
+  const step = (by: number) => {
+    const to = Math.max(0, Math.min(maxStart, start + by));
+    onDone(to);
+  };
+
+  return (
+    <GestureDetector gesture={Gesture.Exclusive(pan, tap)}>
+      <View
+        style={s.strip}
+        onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel="Where the music starts"
+        accessibilityValue={{ text: `From ${clock(start)} to ${clock(start + length)}` }}
+        accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+        onAccessibilityAction={(e) => step(e.nativeEvent.actionName === "increment" ? 5000 : -5000)}
+      >
+        <View pointerEvents="none" style={s.bars}>
+          {bars(false)}
+        </View>
+        {width > 0 ? (
+          <Animated.View pointerEvents="none" style={[s.window, { width: win }, moved]}>
+            <Animated.View style={[s.bars, s.barsLit, { width }, still]}>
+              {bars(true)}
+            </Animated.View>
+            <View style={s.windowEdge} />
+          </Animated.View>
+        ) : null}
+      </View>
+    </GestureDetector>
+  );
+}
 
 /** Choose the part of the song: drag along it, pick how long, listen, use. */
 function PartChooser({
@@ -545,14 +692,12 @@ function PartChooser({
   const lengths = LENGTHS.filter((l) => l <= maxMs && l <= total);
   const [length, setLength] = useState<number>(lengths[0] ?? Math.min(total, maxMs));
   const [start, setStart] = useState(0);
-  const [width, setWidth] = useState(1);
-  const shape = useShape(sound.id, BAR_COUNT);
+  // Where the window is while a finger is moving it, for the two times under the strip.
+  const [moving, setMoving] = useState<number | null>(null);
+  const shown = moving ?? start;
   const now = usePlaying();
   const key = `part:${sound.id}`;
   const on = now === key;
-  const maxStart = Math.max(0, total - length);
-  const startRef = useRef(start);
-  startRef.current = start;
 
   // Moving the part plays it from its new start, once your finger lifts.
   const listen = useCallback(
@@ -565,16 +710,6 @@ function PartChooser({
     return () => stopSound();
   }, []);
 
-  const place = (e: GestureResponderEvent) => {
-    const x = e.nativeEvent.locationX;
-    const windowW = (length / total) * width;
-    const at = ((x - windowW / 2) / width) * total;
-    const snapped = Math.round(Math.max(0, Math.min(maxStart, at)) / 1000) * 1000;
-    setStart(snapped);
-  };
-
-  const from = start / total;
-  const span = length / total;
   const credited = credit(sound);
 
   return (
@@ -603,56 +738,22 @@ function PartChooser({
           {sound.artist}
         </Text>
 
-        <View
-          style={s.strip}
-          onLayout={(e) => setWidth(Math.max(1, e.nativeEvent.layout.width))}
-          onStartShouldSetResponder={() => true}
-          onMoveShouldSetResponder={() => true}
-          onResponderTerminationRequest={() => false}
-          onResponderGrant={place}
-          onResponderMove={place}
-          onResponderRelease={() => listen(startRef.current, length)}
-          accessible
-          accessibilityRole="adjustable"
-          accessibilityLabel="Where the music starts"
-          accessibilityValue={{ text: `From ${clock(start)} to ${clock(start + length)}` }}
-          accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
-          onAccessibilityAction={(e) => {
-            const next = Math.max(
-              0,
-              Math.min(maxStart, start + (e.nativeEvent.actionName === "increment" ? 5000 : -5000)),
-            );
-            setStart(next);
-            listen(next, length);
+        <PartStrip
+          id={sound.id}
+          total={total}
+          start={start}
+          length={length}
+          onMove={setMoving}
+          onDone={(at) => {
+            setStart(at);
+            setMoving(null);
+            listen(at, length);
           }}
-        >
-          {/* The bars don't take touches, so a drag is measured along the whole strip. */}
-          <View pointerEvents="none" style={s.bars}>
-            {shape.map((v, i) => {
-              const at = i / BAR_COUNT;
-              const inside = at >= from && at < from + span;
-              return (
-                <View
-                  // biome-ignore lint/suspicious/noArrayIndexKey: a fixed strip that never reorders
-                  key={i}
-                  style={[
-                    s.bar,
-                    { height: `${Math.round(v * 100)}%` },
-                    inside ? s.barOn : s.barOff,
-                  ]}
-                />
-              );
-            })}
-          </View>
-          <View
-            pointerEvents="none"
-            style={[s.window, { left: `${from * 100}%`, width: `${span * 100}%` }]}
-          />
-        </View>
+        />
         <View style={s.times}>
-          <Text style={s.time}>{clock(start)}</Text>
+          <Text style={s.time}>{clock(shown)}</Text>
           <Text style={s.timeSoft}>Drag to choose</Text>
-          <Text style={s.time}>{clock(start + length)}</Text>
+          <Text style={s.time}>{clock(shown + length)}</Text>
         </View>
 
         {lengths.length > 1 ? (
@@ -670,9 +771,7 @@ function PartChooser({
                 accessibilityState={{ checked: length === l }}
                 style={[s.length, length === l && s.lengthOn]}
               >
-                <Text style={[s.lengthText, length === l && s.lengthTextOn]}>
-                  {l / 1000} seconds
-                </Text>
+                <Text style={[s.lengthText, length === l && s.lengthTextOn]}>{l / 1000} sec</Text>
               </Pressable>
             ))}
           </View>
@@ -851,8 +950,9 @@ const make = (t: NativeTheme) =>
       color: t.colors.textSoft,
       marginTop: 4,
     },
-    strip: { alignSelf: "stretch", height: 72, marginTop: 28 },
-    bars: { flex: 1, flexDirection: "row", alignItems: "center", gap: 2 },
+    strip: { alignSelf: "stretch", height: 84, marginTop: 28, justifyContent: "center" },
+    bars: { height: 72, flexDirection: "row", alignItems: "center", gap: 2 },
+    barsLit: { position: "absolute", left: 0, top: 6 },
     // The strip in the look's own hand: square-cut bars on a dashed stub (Wristband), fine
     // lines (Plain and clear), rounded lit bars (Now Playing).
     bar: {
@@ -861,14 +961,20 @@ const make = (t: NativeTheme) =>
       marginHorizontal: t.style.posts === "thread" ? 0.5 : 0,
     },
     barOn: { backgroundColor: t.colors.accent },
-    barOff: { backgroundColor: t.colors.borderStrong },
+    barOff: { backgroundColor: t.colors.borderStrong, opacity: 0.75 },
     window: {
       position: "absolute",
-      top: -6,
-      bottom: -6,
-      borderRadius: t.style.posts === "ticket" ? 0 : t.radius.box,
-      borderWidth: t.style.posts === "thread" ? 1.5 : 2,
-      borderStyle: t.style.posts === "ticket" ? "dashed" : "solid",
+      left: 0,
+      top: 0,
+      bottom: 0,
+      overflow: "hidden",
+      borderRadius: t.style.posts === "ticket" ? 4 : 14,
+      backgroundColor: t.colors.surfaceRaised,
+    },
+    windowEdge: {
+      ...StyleSheet.absoluteFill,
+      borderRadius: t.style.posts === "ticket" ? 4 : 14,
+      borderWidth: 2,
       borderColor: t.colors.text,
     },
     times: {
@@ -885,15 +991,14 @@ const make = (t: NativeTheme) =>
       paddingHorizontal: 16,
       borderRadius: chip(t),
       justifyContent: "center",
-      borderWidth: 1.5,
-      borderColor: t.colors.border,
+      backgroundColor: t.colors.surface,
     },
-    lengthOn: { backgroundColor: t.colors.surfaceRaised, borderColor: t.colors.text },
+    lengthOn: { backgroundColor: t.colors.text },
     lengthText: {
       fontFamily: t.fonts.bold,
       fontSize: 14.5 * t.textScale,
       color: t.colors.textSoft,
     },
-    lengthTextOn: { color: t.colors.text },
+    lengthTextOn: { color: t.colors.bg },
     partActions: { flexDirection: "row", gap: 10, marginTop: 26 },
   });

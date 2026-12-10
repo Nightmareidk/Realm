@@ -21,7 +21,7 @@ const Field = memo(function Field({ lights, glow, id }: Lights) {
   const [l1, l2, l3] = lights;
   if (glow <= 0) return null;
   return (
-    <Svg style={StyleSheet.absoluteFill}>
+    <Svg width="100%" height="100%" style={StyleSheet.absoluteFill}>
       <Defs>
         <RadialGradient id={`${id}1`} cx="18%" cy="100%" rx="62%" ry="80%">
           <Stop offset="0" stopColor={l1} stopOpacity={glow * 0.55} />

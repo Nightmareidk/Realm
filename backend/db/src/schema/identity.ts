@@ -73,3 +73,35 @@ export const staffActions = pgTable(
   },
   (t) => [index("staff_actions_target_idx").on(t.targetType, t.targetId)],
 );
+
+/**
+ * An account's history with Realm's staff: warnings, bans and their end, and wipes, with what the
+ * person was told (`rule`, `message`), what staff wrote for themselves (`reason`), and any appeal.
+ */
+export const accountActions = pgTable(
+  "account_actions",
+  {
+    id: id().primaryKey(),
+    userId: id()
+      .notNull()
+      .references(() => users.id),
+    kind: text({ enum: ["warning", "ban", "unban", "wipe", "wipe_stopped"] }).notNull(),
+    rule: text(),
+    message: text(),
+    until: tstz(),
+    actorId: id().references(() => users.id),
+    reason: text().notNull(),
+    seenAt: tstz(),
+    appealText: text(),
+    appealedAt: tstz(),
+    appealStatus: text({ enum: ["pending", "accepted", "rejected"] }),
+    appealAnswer: text(),
+    appealDecidedBy: id(),
+    appealDecidedAt: tstz(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("account_actions_user_idx").on(t.userId, t.id.desc()),
+    index("account_actions_appeal_idx").on(t.appealStatus),
+  ],
+);

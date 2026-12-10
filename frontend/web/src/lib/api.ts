@@ -11,6 +11,8 @@ export class ApiError extends Error {
     message: string,
     readonly fields: FieldErrors = {},
     readonly retryAfter?: number,
+    /** More from the server, for the few errors that say more (a ban and how to appeal). */
+    readonly details?: unknown,
   ) {
     super(message);
     this.name = "ApiError";
@@ -51,7 +53,7 @@ function toApiError(res: Response, data: unknown): ApiError {
     );
   }
   if (body.code === "INTERNAL") return new ApiError(res.status, body.code, DOWN);
-  return new ApiError(res.status, body.code, body.message, fields, retryAfter);
+  return new ApiError(res.status, body.code, body.message, fields, retryAfter, body.details);
 }
 
 function waitFor(seconds: number) {

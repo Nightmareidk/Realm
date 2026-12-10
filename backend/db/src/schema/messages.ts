@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
@@ -36,6 +37,7 @@ export const messageType = pgEnum("message_type", [
   "system_channel_rename",
   "system_recipient_add",
   "system_recipient_remove",
+  "system_disappear",
 ]);
 
 export const messages = pgTable(
@@ -64,6 +66,8 @@ export const messages = pgTable(
     flags: integer().notNull().default(0),
     /** A photo sent to be seen once or twice (then it's gone for them); null keeps it. */
     viewLimit: smallint(),
+    /** In a chat with disappearing messages on: when this one goes. Null keeps it. */
+    expiresAt: tstz(),
     editedAt: tstz(),
     deletedAt: tstz(),
     pinnedAt: tstz(),
@@ -74,6 +78,10 @@ export const messages = pgTable(
     // The hot path: a channel's history, newest first.
     index("messages_channel_idx").on(t.channelId, t.id.desc()),
     index("messages_author_idx").on(t.authorId, t.id.desc()),
+    // What the disappearing-messages sweep looks for, each minute.
+    index("messages_expires_idx")
+      .on(t.expiresAt)
+      .where(sql`${t.expiresAt} is not null and ${t.deletedAt} is null`),
   ],
 );
 

@@ -100,7 +100,12 @@ export interface CryptoEngine {
 
   // Groups (a DM is a group of two people, §7, §8)
   /** `groupId` is the chat's channel id. Every member's certificate is checked first. */
-  createGroup(groupId: GroupId, members: DeviceKeyPackage[]): Promise<GroupChange>;
+  createGroup(
+    groupId: GroupId,
+    members: DeviceKeyPackage[],
+    /** Over the group this device has now, which stays in use until `commitAccepted`. */
+    options?: { replace?: boolean },
+  ): Promise<GroupChange>;
   addMembers(group: GroupId, members: DeviceKeyPackage[]): Promise<GroupChange>;
   removeMembers(group: GroupId, devices: DeviceId[]): Promise<GroupChange>;
   /** A self-update commit: fresh keys for this device (forward secrecy, post-compromise security). */
@@ -109,7 +114,12 @@ export interface CryptoEngine {
   commitAccepted(group: GroupId): Promise<void>;
   /** The server refused it: drop it. Process what's waiting, then try again. */
   commitRejected(group: GroupId): Promise<void>;
-  joinFromWelcome(welcome: Bytes): Promise<GroupId>;
+  /**
+   * Joins the group a welcome is for. Refused unless it's for the `expected` chat, and unless the
+   * people in it are exactly the ones already in that chat on this device, so nobody can swap
+   * a chat for a group of their own.
+   */
+  joinFromWelcome(welcome: Bytes, expected?: GroupId): Promise<GroupId>;
   /** Commits, proposals and messages arrive on one ordered stream per group. */
   processIncoming(group: GroupId, message: Bytes): Promise<Incoming>;
   /** The group's current epoch on this device, or null if it isn't in the group. */

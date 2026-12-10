@@ -56,6 +56,8 @@ class Disk implements BlobStore {
 
 function transportFor(cookie: string) {
   const calls: string[] = [];
+  // Each phone on its own address, so one test file doesn't use up a shared limit.
+  const remoteAddress = nextIp();
   return {
     calls,
     async request<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
@@ -64,6 +66,7 @@ function transportFor(cookie: string) {
         method,
         url: `/v1${path}`,
         headers: browser(cookie),
+        remoteAddress,
         payload: body as object,
       });
       if (res.statusCode >= 400) {
@@ -407,6 +410,13 @@ describe("E2eeClient", () => {
       name: "E2eeNotice",
       reason: "they-are-not-set-up",
     });
+    // And no empty chat is left behind.
+    const inbox = await t.app.inject({
+      method: "GET",
+      url: "/v1/users/@me/channels",
+      headers: browser(noor.cookie),
+    });
+    expect(inbox.json().conversations).toEqual([]);
 
     // A second sign-in of the same account can't confirm itself: it needs the first device.
     const login = await t.app.inject({
@@ -482,7 +492,7 @@ describe("E2eeClient", () => {
     }>("POST", "/e2ee/key-packages/claim", { userIds: [noor.userId] });
     const target = claimed.packages[0];
     if (!target) throw new Error("no key package for Noor");
-    const trap = await forged.createGroup(t.deps.ids.next().toString(), [
+    const trap = await forged.createGroup(channelId, [
       {
         userId: target.userId,
         deviceId: target.deviceId,
@@ -507,30 +517,238 @@ describe("E2eeClient", () => {
     expect(await noor.client.chats()).toEqual([channelId]);
     expect(await noor.client.keyChanged(kenji.userId)).toBe(true);
     expect(noor.changes).toContain(`key:${kenji.userId}`);
-    expect((await noor.client.chat(channelId))?.problems).toBe(1);
+    // And nothing more can be sent into that chat until she has checked.
+    await expect(noor.client.sendText(channelId, "is it you?")).rejects.toMatchObject({
+      reason: "key-changed",
+    });
+    expect((await noor.client.engine.members(channelId)).map((m) => m.deviceId)).not.toContain(
+      fakeDeviceId,
+    );
     // The real chat with the real Kenji is untouched.
     await kenji.client.sendText(channelId, "it's really me");
     await noor.client.sync();
-    expect((await noor.client.chat(channelId))?.messages.at(-1)?.text).toBe("it's really me");
+    expect((await noor.client.chat(channelId))?.messages.map((m) => m.text)).toContain(
+      "it's really me",
+    );
     // Only Noor herself can accept a new key, after checking it with Kenji.
-    await noor.client.acceptKeyChange(kenji.userId);
+    await noor.client.acceptKeyChange(
+      kenji.userId,
+      (await noor.client.safetyNumber(kenji.userId)) as string,
+    );
     expect(await noor.client.keyChanged(kenji.userId)).toBe(false);
 
-    // Control: the same welcome, delivered again, now works. So trust was the only thing in
-    // its way, and the refusal above wasn't some other error.
-    const againId = t.deps.ids.next();
-    await t.deps.db.insert(schema.e2eeMessages).values({
-      id: againId,
-      channelId: BigInt(channelId),
-      epoch: 1,
-      kind: "welcome",
-      ciphertext: Buffer.from(trap.welcomes[0]?.welcome as Bytes),
-    });
-    await t.deps.db
-      .insert(schema.e2eeDeliveries)
-      .values({ messageId: againId, deviceId: BigInt(target.deviceId) });
+    // Control: once accepted, the same welcome works. So trust was the only thing in its way,
+    // and the refusal above wasn't some other error.
+    expect((await noor.client.engine.members(channelId)).map((m) => m.deviceId)).toContain(
+      fakeDeviceId,
+    );
+  });
+
+  it("refuses a welcome to another chat than the one it's delivered to", async () => {
+    const noor = await device();
+    const kenji = await device();
+    const ama = await device();
+    const channelId = await noor.client.openDm(kenji.userId);
+    const { packages } = await ama.transport.request<{
+      packages: { userId: string; deviceId: string; keyPackage: string }[];
+    }>("POST", "/e2ee/key-packages/claim", { userIds: [noor.userId] });
+    const target = packages[0];
+    if (!target) throw new Error("no key package for Noor");
+    const members = [{ ...target, keyPackage: fromBase64Url(target.keyPackage) }];
+    const deliver = async (welcome: Bytes) => {
+      const id = t.deps.ids.next();
+      await t.deps.db.insert(schema.e2eeMessages).values({
+        id,
+        channelId: BigInt(channelId),
+        epoch: 1,
+        kind: "welcome",
+        ciphertext: Buffer.from(welcome),
+      });
+      await t.deps.db
+        .insert(schema.e2eeDeliveries)
+        .values({ messageId: id, deviceId: BigInt(target.deviceId) });
+    };
+    // Ama tries to take over Noor's chat with Kenji: a group with that chat's id, with her in it.
+    const swap = await ama.client.engine.createGroup(channelId, members);
+    await deliver(swap.welcomes[0]?.welcome as Bytes);
+    // And one for a different chat, under this chat's label.
+    const other = await ama.client.engine.createGroup(t.deps.ids.next().toString(), members);
+    await deliver(other.welcomes[0]?.welcome as Bytes);
     await noor.client.sync();
-    expect(await noor.client.chats()).toEqual([channelId, trap.groupId]);
+    expect(await noor.client.chats()).toEqual([channelId]);
+    expect((await noor.client.engine.members(channelId)).map((m) => m.userId).sort()).toEqual(
+      [noor.userId, kenji.userId].sort(),
+    );
+    expect((await noor.client.chat(channelId))?.problems).toBe(2);
+  });
+
+  /** The same account on a new phone: a new sign-in with nothing saved. */
+  async function newPhone(person: Awaited<ReturnType<typeof device>>) {
+    const login = await t.app.inject({
+      method: "POST",
+      url: "/v1/auth/login",
+      headers: browser(),
+      payload: { login: person.account.username, password: person.account.password },
+      remoteAddress: nextIp(),
+    });
+    const client = new E2eeClient({
+      userId: person.userId,
+      transport: transportFor(sessionCookie(login) as string),
+      store: new SealedKeyStore(new Disk(), aes256GcmSealer(newStorageKey())),
+    });
+    expect(await client.start()).toBe("needs-approval");
+    return client;
+  }
+
+  it("sets up a new phone with the password, and the chat carries on once the code is accepted", async () => {
+    const noor = await device();
+    const kenji = await device();
+    const channelId = await noor.client.openDm(kenji.userId);
+    await noor.client.sendText(channelId, "from before");
+    await kenji.client.sync();
+
+    const phone = await newPhone(kenji);
+    await expect(phone.takeOver({ password: "not the password" })).rejects.toMatchObject({
+      name: "E2eeRequestError",
+    });
+    expect(await phone.start()).toBe("needs-approval");
+    expect(await phone.takeOver({ password: kenji.account.password })).toBe("ready");
+
+    // The phone that's gone can't read or send any more.
+    await expect(kenji.client.sendText(channelId, "old phone")).rejects.toThrow();
+
+    // Noor writes: her device says the code changed instead of sending to it blindly.
+    const waiting = await noor.client.sendText(channelId, "hi?").catch((e) => e);
+    expect(waiting).toMatchObject({ reason: "key-changed" });
+    expect(await noor.client.keyChanged(kenji.userId)).toBe(true);
+    // The code to check is the new phone's, before it is accepted. A wrong one accepts nothing.
+    await phone.openDm(noor.userId);
+    expect(await noor.client.safetyNumber(kenji.userId)).toBe(
+      await phone.safetyNumber(noor.userId),
+    );
+    expect(await noor.client.acceptKeyChange(kenji.userId, "00000")).toBe(false);
+    expect(await noor.client.keyChanged(kenji.userId)).toBe(true);
+    await noor.client.acceptKeyChange(
+      kenji.userId,
+      (await noor.client.safetyNumber(kenji.userId)) as string,
+    );
+    const failed = (await noor.client.chat(channelId))?.messages.at(-1);
+    expect(failed?.text).toBe("hi?");
+    await noor.client.resend(channelId, failed?.id as string);
+
+    await phone.sync();
+    expect((await phone.chat(channelId))?.messages.map((m) => m.text)).toEqual(["hi?"]);
+    await phone.sendText(channelId, "new phone, same me");
+    await noor.client.sync();
+    // Noor keeps what was there before.
+    expect((await noor.client.chat(channelId))?.messages.map((m) => m.text)).toEqual([
+      "from before",
+      "hi?",
+      "new phone, same me",
+    ]);
+    expect(await noor.client.safetyNumber(kenji.userId)).toBe(
+      await phone.safetyNumber(noor.userId),
+    );
+  });
+
+  it("lets the new phone write first: it waits until the other side accepts the new code", async () => {
+    const noor = await device();
+    const kenji = await device();
+    const channelId = await noor.client.openDm(kenji.userId);
+    await noor.client.sendText(channelId, "from before");
+    await kenji.client.sync();
+    const phone = await newPhone(kenji);
+    await phone.takeOver({ password: kenji.account.password });
+    expect(await phone.isIn(channelId)).toBe(false);
+    expect(await phone.openDm(noor.userId)).toBe(channelId);
+    expect(await phone.isIn(channelId)).toBe(true);
+    await phone.sendText(channelId, "one");
+    await phone.sendText(channelId, "two");
+
+    await noor.client.sync();
+    expect((await noor.client.chat(channelId))?.messages.map((m) => m.text)).toEqual([
+      "from before",
+    ]);
+    expect(await noor.client.keyChanged(kenji.userId)).toBe(true);
+    await phone.sendText(channelId, "three");
+    await noor.client.sync();
+    await noor.client.acceptKeyChange(
+      kenji.userId,
+      (await noor.client.safetyNumber(kenji.userId)) as string,
+    );
+    const chat = await noor.client.chat(channelId);
+    expect(chat?.messages.map((m) => m.text)).toEqual(["from before", "one", "two", "three"]);
+    expect(chat?.problems).toBe(0);
+    await noor.client.sendText(channelId, "four");
+    await phone.sync();
+    expect((await phone.chat(channelId))?.messages.at(-1)?.text).toBe("four");
+  });
+
+  it("works when both people have new phones", async () => {
+    const noor = await device();
+    const kenji = await device();
+    const channelId = await noor.client.openDm(kenji.userId);
+    const phoneA = await newPhone(noor);
+    const phoneB = await newPhone(kenji);
+    await phoneA.takeOver({ password: noor.account.password });
+    await phoneB.takeOver({ password: kenji.account.password });
+    expect(await phoneA.openDm(kenji.userId)).toBe(channelId);
+    await phoneA.sendText(channelId, "start again");
+    expect(await phoneB.openDm(noor.userId)).toBe(channelId);
+    await phoneB.sendText(channelId, "here");
+    await phoneA.sync();
+    expect((await phoneA.chat(channelId))?.messages.map((m) => m.text)).toEqual([
+      "start again",
+      "here",
+    ]);
+  });
+
+  it("tells apps from before 0.1.5 there are no encrypted chats, and can be tried out by a few", async () => {
+    const noor = await device();
+    const ask = (client?: string) =>
+      t.app.inject({
+        method: "GET",
+        url: "/v1/e2ee/inbox",
+        headers: { ...browser(noor.cookie), ...(client ? { "x-realm-client": client } : {}) },
+      });
+    expect((await ask("android/0.1.4")).statusCode).toBe(404);
+    expect((await ask("android/0.1.2")).statusCode).toBe(404);
+    expect((await ask("android/0.1.5")).statusCode).toBe(200);
+    expect((await ask("ios/1.0.0")).statusCode).toBe(200);
+
+    t.deps.config.REALM_E2EE_DMS = "testers";
+    t.deps.config.REALM_E2EE_TESTERS = `123, ${noor.userId}`;
+    try {
+      expect((await ask("android/0.1.5")).statusCode).toBe(200);
+      t.deps.config.REALM_E2EE_TESTERS = "123";
+      expect((await ask("android/0.1.5")).statusCode).toBe(404);
+    } finally {
+      t.deps.config.REALM_E2EE_DMS = "on";
+      t.deps.config.REALM_E2EE_TESTERS = "";
+    }
+  });
+
+  it("lets disappearing messages go from both phones, and never leaves old ones unread", async () => {
+    let clock = Date.now();
+    const noor = await device(undefined, () => clock);
+    const kenji = await device(undefined, () => clock);
+    const channelId = await noor.client.openDm(kenji.userId);
+    await noor.client.sendText(channelId, "this one stays");
+    await noor.client.sendText(channelId, "gone in an hour", undefined, undefined, 3600);
+    await kenji.client.sync();
+    const both = (await kenji.client.chat(channelId))?.messages ?? [];
+    expect(both.map((m) => m.lasts ?? null)).toEqual([null, 3600]);
+    await kenji.client.markSeen(channelId, both[1]?.id as string);
+
+    expect(await kenji.client.dropExpired()).toEqual([]);
+    clock += 3_700_000;
+    for (const who of [noor, kenji]) {
+      expect(await who.client.dropExpired()).toEqual([channelId]);
+      const left = await who.client.chat(channelId);
+      expect(left?.messages.map((m) => m.text)).toEqual(["this one stays"]);
+    }
+    // Kenji has still read everything that's left.
+    expect((await kenji.client.chat(channelId))?.seen[kenji.userId]).toBe(both[0]?.id);
   });
 
   it("counts junk from the server and carries on", async () => {

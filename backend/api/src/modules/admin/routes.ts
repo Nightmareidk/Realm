@@ -1,32 +1,40 @@
 import {
+  AccountBanBody,
+  AdminAppealList,
   AdminOverview,
   AdminReportList,
   AdminTrack,
   AdminTrackBody,
   AdminUser,
+  AdminUserDetail,
   AdminUserList,
   AdminUserQuery,
   AdminUserUpdate,
+  AppealDecision,
   MyVerification,
+  MyWarnings,
   ReportDecision,
   ReserveBody,
   ReservedList,
   Snowflake,
   StaffLog,
-  type StaffRole,
+  StaffRole,
   VerificationDecision,
   VerificationList,
   VerificationRequestBody,
+  WarnBody,
+  WipeBody,
 } from "@realm/contracts";
 import { Limits } from "@realm/server-core";
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { Deps } from "../../deps";
-import { notFound } from "../../lib/errors";
+import { AppError, notFound } from "../../lib/errors";
 import { authOf, requireAuth } from "../../plugins/context";
 import { enforceLimit } from "../../plugins/security";
-import { AdminService } from "./service";
+import { AccountService } from "../account/service";
+import { AdminService, RANK } from "./service";
 import { TracksService } from "./tracks";
 
 const Id = z.object({ id: Snowflake });
@@ -54,6 +62,20 @@ export const verificationRoutes =
         return admin.requestVerification(userId, req.body);
       },
     );
+    // Warnings from staff, shown once when you next open Realm.
+    app.get(
+      "/@me/warnings",
+      { preHandler: requireAuth, schema: { response: { 200: MyWarnings } } },
+      async (req) => ({ items: await admin.bans.myWarnings(authOf(req).userId) }),
+    );
+    app.post(
+      "/@me/warnings/:id/seen",
+      { preHandler: requireAuth, schema: { params: Id } },
+      async (req, reply) => {
+        await admin.bans.seeWarning(authOf(req).userId, BigInt(req.params.id));
+        return reply.status(204).send();
+      },
+    );
   };
 
 /**
@@ -64,37 +86,56 @@ export const adminRoutes =
   (deps: Deps): FastifyPluginAsyncZod =>
   async (app) => {
     const admin = new AdminService(deps);
+    const account = new AccountService(deps);
     const roles = new WeakMap<FastifyRequest, StaffRole>();
     const staff = (min: StaffRole) => async (req: FastifyRequest) => {
       await requireAuth(req);
-      const role = await admin.roleOf(authOf(req).userId);
-      if (!role || (min === "admin" && role !== "admin")) throw notFound("Page");
-      roles.set(req, role);
+      const me = await admin.staffOf(authOf(req).userId);
+      if (!me || RANK[me.role] < RANK[min]) throw notFound("Page");
+      // A stolen password alone must never open these pages.
+      if (!me.twoStep) {
+        throw new AppError(
+          403,
+          "STAFF_TWO_STEP",
+          "Turn on two-step sign-in first. Staff pages need it.",
+        );
+      }
+      roles.set(req, me.role);
     };
-    const roleOf = (req: FastifyRequest) => roles.get(req) ?? "moderator";
+    const roleOf = (req: FastifyRequest) => roles.get(req) ?? "support";
+    /** Who's acting, as what, and on which id from the address. */
+    const who = (req: FastifyRequest): [bigint, StaffRole, bigint] => [
+      authOf(req).userId,
+      roleOf(req),
+      BigInt((req.params as { id: string }).id),
+    ];
     const limited = async (req: FastifyRequest) => {
       await enforceLimit(deps, Limits.staffAction, authOf(req).userId.toString());
     };
 
     app.get(
       "/overview",
-      { preHandler: staff("moderator"), schema: { response: { 200: AdminOverview } } },
+      { preHandler: staff("support"), schema: { response: { 200: AdminOverview } } },
       async () => admin.overview(),
     );
     app.get(
       "/me",
       {
-        preHandler: staff("moderator"),
-        schema: { response: { 200: z.object({ role: z.enum(["moderator", "admin"]) }) } },
+        preHandler: requireAuth,
+        schema: { response: { 200: z.object({ role: StaffRole, twoStep: z.boolean() }) } },
       },
-      async (req) => ({ role: roleOf(req) }),
+      async (req) => {
+        const me = await admin.staffOf(authOf(req).userId);
+        if (!me) throw notFound("Page");
+        return me;
+      },
     );
 
     // Accounts
     app.get(
       "/users",
       {
-        preHandler: staff("moderator"),
+        preHandler: staff("support"),
         schema: { querystring: AdminUserQuery, response: { 200: AdminUserList } },
       },
       async (req) => ({ items: await admin.users(roleOf(req), req.query.q, req.query.filter) }),
@@ -102,7 +143,7 @@ export const adminRoutes =
     app.patch(
       "/users/:id",
       {
-        preHandler: staff("moderator"),
+        preHandler: staff("admin"),
         schema: { params: Id, body: AdminUserUpdate, response: { 200: AdminUser } },
       },
       async (req) => {
@@ -112,10 +153,104 @@ export const adminRoutes =
     );
     app.post(
       "/users/:id/sign-out",
+      { preHandler: staff("support"), schema: { params: Id, body: Reason } },
+      async (req, reply) => {
+        await limited(req);
+        await admin.signOutEverywhere(...who(req), req.body.reason);
+        return reply.status(204).send();
+      },
+    );
+    app.get(
+      "/users/:id",
+      {
+        preHandler: staff("support"),
+        schema: { params: Id, response: { 200: AdminUserDetail } },
+      },
+      async (req) => admin.user(roleOf(req), BigInt(req.params.id)),
+    );
+    app.post(
+      "/users/:id/reset-email",
+      { preHandler: staff("support"), schema: { params: Id, body: Reason } },
+      async (req, reply) => {
+        await limited(req);
+        await admin.sendReset(...who(req), req.body.reason);
+        return reply.status(204).send();
+      },
+    );
+    app.post(
+      "/users/:id/warn",
+      { preHandler: staff("moderator"), schema: { params: Id, body: WarnBody } },
+      async (req, reply) => {
+        await limited(req);
+        await admin.warn(...who(req), req.body);
+        return reply.status(204).send();
+      },
+    );
+    app.post(
+      "/users/:id/ban",
+      { preHandler: staff("moderator"), schema: { params: Id, body: AccountBanBody } },
+      async (req, reply) => {
+        await limited(req);
+        await admin.ban(...who(req), req.body);
+        return reply.status(204).send();
+      },
+    );
+    app.post(
+      "/users/:id/unban",
       { preHandler: staff("admin"), schema: { params: Id, body: Reason } },
       async (req, reply) => {
         await limited(req);
-        await admin.signOutEverywhere(authOf(req).userId, BigInt(req.params.id), req.body.reason);
+        await admin.unban(...who(req), req.body.reason);
+        return reply.status(204).send();
+      },
+    );
+    app.post(
+      "/users/:id/wipe",
+      { preHandler: staff("owner"), schema: { params: Id, body: WipeBody } },
+      async (req, reply) => {
+        await limited(req);
+        await admin.wipeTarget(...who(req), req.body.username);
+        // A fresh code, so an unlocked laptop isn't enough to delete someone.
+        const { userId } = authOf(req);
+        await enforceLimit(deps, Limits.accountConfirm, userId.toString());
+        const me = await account.user(userId);
+        if (!me.mfaSecret || !(await account.checkSecondStep(me, req.body.code, req.ip))) {
+          throw new AppError(401, "INVALID_CODE", "That code isn't right. Try the newest one.");
+        }
+        await admin.wipe(...who(req), req.body);
+        return reply.status(204).send();
+      },
+    );
+    app.post(
+      "/users/:id/wipe/stop",
+      { preHandler: staff("owner"), schema: { params: Id, body: Reason } },
+      async (req, reply) => {
+        await limited(req);
+        await admin.stopWipe(...who(req), req.body.reason);
+        return reply.status(204).send();
+      },
+    );
+
+    // Appeals
+    app.get(
+      "/appeals",
+      {
+        preHandler: staff("admin"),
+        schema: {
+          querystring: z.object({
+            status: z.enum(["pending", "accepted", "rejected"]).default("pending"),
+          }),
+          response: { 200: AdminAppealList },
+        },
+      },
+      async (req) => ({ items: await admin.bans.appeals(req.query.status) }),
+    );
+    app.post(
+      "/appeals/:id",
+      { preHandler: staff("admin"), schema: { params: Id, body: AppealDecision } },
+      async (req, reply) => {
+        await limited(req);
+        await admin.decideAppeal(...who(req), req.body);
         return reply.status(204).send();
       },
     );
@@ -236,12 +371,7 @@ export const adminRoutes =
       { preHandler: staff("moderator"), schema: { params: Id, body: ReportDecision } },
       async (req, reply) => {
         await limited(req);
-        await admin.decideReport(
-          authOf(req).userId,
-          BigInt(req.params.id),
-          req.body.action,
-          req.body.reason,
-        );
+        await admin.decideReport(...who(req), req.body);
         return reply.status(204).send();
       },
     );

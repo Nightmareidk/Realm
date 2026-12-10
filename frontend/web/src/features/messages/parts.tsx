@@ -65,9 +65,11 @@ export function previewLine(c: Conversation, meId: string | undefined): string {
       ? "Pinned a message"
       : m.type === "system_channel_rename"
         ? "Renamed the group"
-        : m.type === "system_recipient_add"
-          ? "Added someone"
-          : "Someone left";
+        : m.type === "system_disappear"
+          ? "Changed disappearing messages"
+          : m.type === "system_recipient_add"
+            ? "Added someone"
+            : "Someone left";
   }
   const what = m.content
     ? m.content
@@ -90,8 +92,16 @@ export function previewLine(c: Conversation, meId: string | undefined): string {
   return what;
 }
 
-/** The plain "not end-to-end encrypted yet" chip, never a lock and never a warning colour. */
-export function NotE2eeChip({ onClick, className }: { onClick: () => void; className?: string }) {
+/** The plain "Only you two" / "Only this group" chip that explains who can read a chat, never a lock and never a warning colour. */
+export function WhoCanReadChip({
+  group,
+  onClick,
+  className,
+}: {
+  group: boolean;
+  onClick: () => void;
+  className?: string;
+}) {
   return (
     <button
       type="button"
@@ -101,7 +111,7 @@ export function NotE2eeChip({ onClick, className }: { onClick: () => void; class
         className,
       )}
     >
-      Not end-to-end encrypted yet
+      {group ? "Only this group" : "Only you two"}
     </button>
   );
 }

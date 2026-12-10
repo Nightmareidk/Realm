@@ -64,7 +64,7 @@ export function Highlights({ username, mine }: { username: string; mine: boolean
           style={s.item}
         >
           <View style={[s.circle, s.newCircle]}>
-            <Icon name="Plus" size={24} color={t.colors.textSoft} />
+            <Icon name="Plus" size={24} color={t.colors.text} />
           </View>
           <Text style={s.title}>New</Text>
         </Pressable>
@@ -116,8 +116,7 @@ const make = (t: NativeTheme) =>
     newCircle: {
       alignItems: "center",
       justifyContent: "center",
-      borderStyle: "dashed",
-      backgroundColor: "transparent",
+      borderWidth: 0,
     },
     cover: { flex: 1, borderRadius: 32 },
     title: {

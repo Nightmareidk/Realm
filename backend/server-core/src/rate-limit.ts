@@ -141,6 +141,8 @@ export const Limits = {
   listenNow: { bucket: "music:now:user", limit: 90, windowSeconds: 60 },
   storyCreate: { bucket: "story:create:user", limit: 30, windowSeconds: 3600 },
   // Asking to be verified: a few tries a day; staff actions: steady work, not a script.
+  /** Appeals against a ban. */
+  appeal: { bucket: "appeal:ip", limit: 10, windowSeconds: 3600 },
   verifyRequest: { bucket: "verify:request:user", limit: 3, windowSeconds: 86400 },
   staffAction: { bucket: "staff:action:user", limit: 120, windowSeconds: 600 },
 } satisfies Record<string, RateLimitRule>;

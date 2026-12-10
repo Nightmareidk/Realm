@@ -29,6 +29,7 @@ import { RESERVED_MESSAGE, whyReserved } from "../../lib/handles";
 import { alertOwnerOnce } from "../../lib/owner-alerts";
 import { type ClientContext, createSession, revokeAllSessions } from "../../lib/sessions";
 import { AccountService } from "../account/service";
+import { BanService } from "../admin/bans";
 import {
   newSignInEmail,
   passwordChangedEmail,
@@ -66,9 +67,11 @@ function violates(err: unknown, constraint: RegExp): boolean {
 
 export class AuthService {
   private readonly account: AccountService;
+  private readonly bans: BanService;
 
   constructor(private readonly deps: Deps) {
     this.account = new AccountService(deps);
+    this.bans = new BanService(deps);
   }
 
   private link(path: string, token: string) {
@@ -208,14 +211,12 @@ export class AuthService {
       await this.countFailure();
       throw new AppError(401, "INVALID_CREDENTIALS", "Wrong username/email or password");
     }
-    if (user.status === "suspended") {
-      throw new AppError(403, "ACCOUNT_SUSPENDED", "This account is suspended");
-    }
-    if (user.status !== "active" && user.status !== "deactivated") {
+    if (user.status === "deleted") {
       throw new AppError(401, "INVALID_CREDENTIALS", "Wrong username/email or password");
     }
     await this.secondStep(user, body.code, client);
-    return this.finishLogin(user, login, client);
+    // After both steps, so only the account's owner learns that it's banned and why.
+    return this.finishLogin(await this.bans.checkAtSignIn(user), login, client);
   }
 
   /**
@@ -255,7 +256,7 @@ export class AuthService {
     if (login === this.reviewAccount().email) return;
     await this.enforce(Limits.loginCodeAccount, login);
     const user = await this.findByLogin(login);
-    if (!user || (user.status !== "active" && user.status !== "deactivated")) return;
+    if (!user || user.status === "deleted") return;
     const code = randomNumericCode(LOGIN_CODE_DIGITS);
     await this.deps.kv.set(
       `login-code:${user.id}`,
@@ -287,12 +288,9 @@ export class AuthService {
 
     const user = await this.findByLogin(login);
     if (user && this.isReviewLogin(login, body.emailCode)) {
-      if (user.status === "suspended") {
-        throw new AppError(403, "ACCOUNT_SUSPENDED", "This account is suspended");
-      }
-      if (user.status !== "active" && user.status !== "deactivated") throw wrong();
+      if (user.status === "deleted") throw wrong();
       await this.secondStep(user, body.code, client);
-      return this.finishLogin(user, login, client);
+      return this.finishLogin(await this.bans.checkAtSignIn(user), login, client);
     }
     const key = user ? `login-code:${user.id}` : null;
     const saved = key ? await this.deps.kv.get(key) : null;
@@ -316,14 +314,11 @@ export class AuthService {
       await this.countFailure();
       throw wrong();
     }
-    if (user.status === "suspended") {
-      throw new AppError(403, "ACCOUNT_SUSPENDED", "This account is suspended");
-    }
-    if (user.status !== "active" && user.status !== "deactivated") throw wrong();
+    if (user.status === "deleted") throw wrong();
     // The emailed code stays valid until two-step sign-in (if on) passes too, then it's used up.
     await this.secondStep(user, body.code, client);
     if (!(await this.deps.kv.take(key))) throw wrong();
-    return this.finishLogin(user, login, client);
+    return this.finishLogin(await this.bans.checkAtSignIn(user), login, client);
   }
 
   /**

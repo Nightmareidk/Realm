@@ -22,6 +22,61 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.1.5",
+    date: "2026-12-10",
+    title: "A new look for making things",
+    highlights: [
+      "The Create screen is new, and picking the part of a song is smooth.",
+      "Disappearing messages: swipe up in a chat and choose how long messages last.",
+      "Your banner sits behind your name, and your Note shows as a bubble on your profile.",
+      "The message helper tells you what it sends and asks first. You can turn it off any time.",
+      "The privacy policy and terms are in Settings, under About, and on the sign-in screen.",
+    ],
+    sections: [
+      {
+        heading: "Create and profile",
+        items: [
+          "The Create screen has a new look.",
+          "Dragging to choose the part of a song is smooth.",
+          "Your profile banner sits behind your picture and name, and your Note is a thought bubble on it.",
+        ],
+      },
+      {
+        heading: "Messages",
+        items: [
+          "Swipe up in a chat to make new messages disappear by themselves. You pick how long they last, from 5 minutes to 30 days, and it's for everyone in the chat.",
+          "Every chat has its own settings now: tap the three dots at the top.",
+          "Only the people in a chat can open it. If someone reports a message, Realm's safety team sees that message and nothing else.",
+        ],
+      },
+      {
+        heading: "Keeping Realm safe",
+        items: [
+          "If you break a rule, you can get a warning that says what it was about.",
+          "If an account is banned, the sign-in screen says why and for how long, and you can ask us to look again.",
+        ],
+      },
+      {
+        heading: "Message helper",
+        items: [
+          "Before your first message, the helper shows what goes to Groq, the AI service, and asks for your permission.",
+          "To look again or turn it off, tap Details under the box.",
+        ],
+      },
+      {
+        heading: "Privacy",
+        items: [
+          "Settings has an About section with the privacy policy and the terms. The sign-in screen links to both.",
+          "The privacy policy names the AI model the helper uses now.",
+        ],
+      },
+      {
+        heading: "Search",
+        items: ["The Boards preview is gone from Search until Boards are ready."],
+      },
+    ],
+  },
+  {
     version: "0.1.4",
     date: "2026-12-05",
     title: "A message helper, and Stories you can delete",
@@ -36,8 +91,8 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
       {
         heading: "Message helper",
         items: [
-          "In Messages, tap the sparkle next to New message. Say what you want to say, like \"ask the group to move the meeting to Friday, politely\", and the helper writes a message you can copy into any chat.",
-          "It uses AI. It only sees what you type on its screen, never your chats, and nothing you type is kept. Every answer is marked \"AI answer\".",
+          'In Messages, tap the sparkle next to New message. Say what you want to say, like "ask the group to move the meeting to Friday, politely", and the helper writes a message you can copy into any chat.',
+          'It uses AI. It only sees what you type on its screen, never your chats, and nothing you type is kept. Every answer is marked "AI answer".',
           "You can use it 20 times a day. If an answer is wrong or rude, tap Report and say why.",
         ],
       },

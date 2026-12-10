@@ -236,7 +236,7 @@ const ENTRIES: Entry[] = [
       "who reads",
     ],
     answer:
-      "Your messages travel over a secure connection (https) and are stored on Realm's servers. End-to-end encrypted chats are still being built and are switched off for now, so don't share anything very private in Realm yet.",
+      "Only the people in a chat can open it. If someone reports a message, Realm's safety team sees that message and nothing else. Messages are kept on Realm's servers, so a normal chat isn't end-to-end encrypted. In the app, you can also make messages disappear: swipe up in a chat and pick a time.",
     link: link("Privacy policy", "/privacy", null),
   },
   {

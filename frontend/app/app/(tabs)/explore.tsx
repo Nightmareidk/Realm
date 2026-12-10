@@ -15,8 +15,8 @@ import { compact } from "@/social/time";
 import { type NativeTheme, useStyles, useTheme } from "@/theme";
 
 /**
- * Explore: search people and Spaces at the top (the magnifying glass, like Instagram); below it
- * your Spaces, public Spaces to discover, and Boards, which are on the way.
+ * Explore: search people and Spaces at the top (the magnifying glass, like Instagram); below it,
+ * Music, what's trending, your Spaces and public Spaces to discover.
  */
 export default function Explore() {
   const { t } = useTheme();
@@ -177,18 +177,6 @@ function Browse() {
           line={`${compact(d.memberCount)} ${d.memberCount === 1 ? "member" : "members"}${d.hereNow ? ` · ${d.hereNow} here now` : ""}`}
         />
       ))}
-
-      <View style={s.boards}>
-        <View style={s.boardsHead}>
-          <Icon name="Article" size={22} color={t.colors.text} />
-          <Text style={s.boardsTitle}>Boards</Text>
-          <Text style={s.soon}>Coming soon</Text>
-        </View>
-        <Text style={s.boardsLine}>
-          Discussion boards with upvotes and threads, inside Spaces and open to everyone here in
-          Explore.
-        </Text>
-      </View>
     </>
   );
 }
@@ -355,38 +343,5 @@ const make = (t: NativeTheme) =>
       fontSize: 13.5 * t.textScale,
       color: t.colors.textSoft,
       marginTop: 1,
-    },
-    boards: {
-      margin: 16,
-      marginTop: 26,
-      paddingTop: 16,
-      borderTopWidth: StyleSheet.hairlineWidth,
-      borderTopColor: t.colors.border,
-    },
-    boardsHead: { flexDirection: "row", alignItems: "center", gap: 10 },
-    boardsTitle: {
-      flex: 1,
-      fontFamily: t.fonts.displayBold,
-      fontSize: 19 * t.textScale,
-      color: t.colors.text,
-    },
-    soon: {
-      fontFamily: t.fonts.bold,
-      fontSize: 12.5 * t.textScale,
-      color: t.colors.textSoft,
-      paddingHorizontal: 10,
-      paddingVertical: 5,
-      borderRadius: 999,
-      overflow: "hidden",
-      backgroundColor: "rgba(11,11,14,0.65)",
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: "rgba(255,255,255,0.14)",
-    },
-    boardsLine: {
-      fontFamily: t.fonts.body,
-      fontSize: 14.5 * t.textScale,
-      lineHeight: 21 * t.textScale,
-      color: t.colors.textSoft,
-      marginTop: 8,
     },
   });

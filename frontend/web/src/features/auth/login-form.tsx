@@ -1,6 +1,6 @@
 "use client";
 
-import type { AuthResult } from "@realm/contracts";
+import type { AuthResult, BanNotice } from "@realm/contracts";
 import Link from "next/link";
 import { type FormEvent, type ReactNode, useRef, useState } from "react";
 import {
@@ -12,6 +12,7 @@ import {
 } from "@/components/form";
 import { textLink } from "@/components/pill";
 import { ApiError, api } from "@/lib/api";
+import { BanPanel } from "./ban-panel";
 import { waitFor } from "./wait";
 
 type Errors = { login?: string; password?: string; code?: string };
@@ -22,6 +23,7 @@ export function LoginForm({ next }: { next: string }) {
   const [errors, setErrors] = useState<Errors>({});
   const [notice, setNotice] = useState<ReactNode>("");
   const [pending, setPending] = useState(false);
+  const [ban, setBan] = useState<BanNotice | null>(null);
   // Two-step sign-in: asked for once the password is right.
   const [askCode, setAskCode] = useState(false);
   const [welcome, setWelcome] = useState("");
@@ -102,19 +104,36 @@ export function LoginForm({ next }: { next: string }) {
         return;
       }
       if (err.code === "ACCOUNT_SUSPENDED") {
-        setNotice(
-          <>
-            This account is suspended.{" "}
-            <Link href="/help" className={textLink}>
-              What this means
-            </Link>
-          </>,
-        );
+        const found = (err.details as { ban?: BanNotice } | undefined)?.ban;
+        if (found) setBan(found);
+        else setNotice(err.message);
         return;
       }
       setNotice(err.message);
     }
   };
+
+  if (ban) {
+    return (
+      <>
+        <BanPanel ban={ban} />
+        <p className="mt-5">
+          <button
+            type="button"
+            className={textLink}
+            onClick={() => {
+              setBan(null);
+              setPassword("");
+              setAskCode(false);
+              setCode("");
+            }}
+          >
+            Sign in to another account
+          </button>
+        </p>
+      </>
+    );
+  }
 
   return (
     <form noValidate onSubmit={onSubmit} className="space-y-5">

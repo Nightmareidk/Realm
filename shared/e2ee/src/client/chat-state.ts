@@ -29,6 +29,8 @@ export interface ChatMessage {
   /** ISO time: the server's receipt time for delivered messages. */
   sentAt: string;
   editedAt?: string;
+  /** Disappearing messages: how many seconds it lasts, counted from `sentAt`. */
+  lasts?: number;
   deleted?: boolean;
   /** Emoji to the people who reacted with it. */
   reactions: Record<string, string[]>;
@@ -123,6 +125,7 @@ export function applyEvent(state: ChatState, event: ChatEvent, from: EventSource
         sentAt: from.at,
         reactions: {},
         ...(event.replyTo ? { replyTo: event.replyTo } : {}),
+        ...(event.lasts ? { lasts: event.lasts } : {}),
         ...(from.status ? { status: from.status } : {}),
         ...(from.proof ? { proof: from.proof } : {}),
       };
@@ -181,6 +184,43 @@ export function applyEvent(state: ChatState, event: ChatEvent, from: EventSource
       return { ...state, seen: { ...state.seen, [from.userId]: event.upTo } };
     }
   }
+}
+
+/** When a message disappears (ms), or null if it stays. One still on its way isn't counting yet. */
+export function disappearsAt(m: ChatMessage): number | null {
+  return m.lasts && !m.status ? Date.parse(m.sentAt) + m.lasts * 1000 : null;
+}
+
+/** Takes out the messages whose time is up. The same object when there are none. */
+export function dropExpired(state: ChatState, now: number): ChatState {
+  const gone = (m: ChatMessage) => {
+    const at = disappearsAt(m);
+    return at !== null && at <= now;
+  };
+  if (!state.messages.some(gone)) return state;
+  // "Read up to here" moves back to the nearest message that's still there, so nothing that was
+  // already read counts as new again.
+  const keep = (id: string) => {
+    let last: string | null = null;
+    for (const m of state.messages) {
+      if (!gone(m)) last = m.id;
+      if (m.id === id) return last;
+    }
+    return id;
+  };
+  const { sharedSeen, ...rest } = state;
+  const shared = sharedSeen ? keep(sharedSeen) : null;
+  return {
+    ...rest,
+    ...(shared ? { sharedSeen: shared } : {}),
+    seen: Object.fromEntries(
+      Object.entries(state.seen).flatMap(([who, id]) => {
+        const left = keep(id);
+        return left ? [[who, left]] : [];
+      }),
+    ),
+    messages: state.messages.filter((m) => !gone(m)),
+  };
 }
 
 /** Marks one of this device's own messages as delivered, as failed, or as being tried again. */

@@ -1,10 +1,13 @@
 import * as Clipboard from "expo-clipboard";
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from "react-native";
+import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { AiConsentView, useAiConsent } from "@/ai-consent";
+import { Icon } from "@/icon";
 import { ApiError, api } from "@/server";
-import { AppScreen, TopBar } from "@/social/screen";
-import { type NativeTheme, useStyles } from "@/theme";
+import { useSession } from "@/session";
+import { AppScreen, Loading, TopBar } from "@/social/screen";
+import { type NativeTheme, useStyles, useTheme } from "@/theme";
 import { Field, Lead, Notice, Pill } from "@/ui";
 
 /** Most characters the helper takes, and the most for a report's reason (the server checks too). */
@@ -37,12 +40,19 @@ function sayError(err: unknown, what: "write" | "report"): string {
 
 /**
  * The AI message helper: you say what you want to say, and it writes a message you can copy into
- * a chat. It sees only what you type on this screen, never your chats. Each answer is marked
- * "AI answer" and can be reported.
+ * a chat. It sees only what you type on this screen, never your chats, and only after you agree
+ * to that text going to Groq, the AI service. Each answer is marked "AI answer" and can be
+ * reported.
  */
 export default function MessageHelper() {
   const s = useStyles(make);
+  const { t } = useTheme();
   const router = useRouter();
+  const { session } = useSession();
+  const me = session.status === "signedIn" ? session.user : null;
+  const { consent, agree, takeBack } = useAiConsent(me?.id ?? null);
+  // "Details" on the line under the box: what's sent and to whom, and turning it off.
+  const [details, setDetails] = useState(false);
   const [message, setMessage] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
   const [left, setLeft] = useState<number | null>(null);
@@ -55,7 +65,7 @@ export default function MessageHelper() {
   const [notes, setNotes] = useState<Record<number, Note>>({});
 
   async function ask() {
-    if (pending) return;
+    if (pending || consent !== "yes") return;
     const asked = message.trim();
     if (!asked) return setNotice("Type what you want to say first.");
     setNotice(null);
@@ -117,15 +127,37 @@ export default function MessageHelper() {
     }
   }
 
+  const leave = () => (router.canGoBack() ? router.back() : router.replace("/inbox"));
+
+  if (consent !== "yes" || details) {
+    return (
+      <AppScreen>
+        <TopBar title="Message helper" />
+        {consent === "checking" ? (
+          <Loading />
+        ) : (
+          <AiConsentView
+            agreed={consent === "yes"}
+            onAgree={() => {
+              agree();
+              setDetails(false);
+            }}
+            onDecline={() => {
+              takeBack();
+              leave();
+            }}
+          />
+        )}
+      </AppScreen>
+    );
+  }
+
   return (
     <AppScreen>
       <TopBar title="Message helper" />
       <KeyboardAvoidingView behavior="padding" style={s.fill}>
         <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled">
-          <Lead>
-            Say what you want to say, and get a ready message to send. The helper uses AI and sees
-            only what you type here, never your chats. 20 a day.
-          </Lead>
+          <Lead>Say what you want to say, and get a ready message to send. 20 a day.</Lead>
           <View style={s.form}>
             {notice ? <Notice>{notice}</Notice> : null}
             <Field
@@ -135,7 +167,19 @@ export default function MessageHelper() {
               onChangeText={setMessage}
               maxLength={MAX_MESSAGE}
               multiline
+              style={s.box}
             />
+            <Pressable
+              onPress={() => setDetails(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Your text goes to Groq, an AI service. Details"
+              style={({ pressed }) => [s.sent, pressed && { opacity: 0.7 }]}
+            >
+              <Icon name="ShieldCheck" size={18} color={t.colors.textSoft} />
+              <Text style={s.sentText}>
+                Your text goes to Groq, an AI service. <Text style={s.sentLink}>Details</Text>
+              </Text>
+            </Pressable>
             <Pill label="Write it for me" pendingLabel="Writing" pending={pending} onPress={ask} />
             {left !== null ? (
               <Text style={s.left}>
@@ -220,8 +264,18 @@ export default function MessageHelper() {
 const make = (t: NativeTheme) =>
   StyleSheet.create({
     fill: { flex: 1 },
-    body: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 40, gap: 4 },
+    body: { paddingHorizontal: 20, paddingTop: 20, paddingBottom: 40, gap: 4 },
     form: { marginTop: 20, gap: 14 },
+    box: { minHeight: 120, paddingVertical: 14, textAlignVertical: "top" },
+    sent: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 },
+    sentText: {
+      flex: 1,
+      fontFamily: t.fonts.body,
+      fontSize: 14 * t.textScale,
+      lineHeight: 20 * t.textScale,
+      color: t.colors.textSoft,
+    },
+    sentLink: { fontFamily: t.fonts.bold, color: t.colors.text },
     left: { fontFamily: t.fonts.body, fontSize: 14 * t.textScale, color: t.colors.textSoft },
     list: { marginTop: 24, gap: 18 },
     turn: { gap: 8 },

@@ -1,8 +1,15 @@
 "use client";
 
-import { CaretLeft, Info, MagnifyingGlass, Sparkle, UserPlus } from "@phosphor-icons/react";
+import {
+  CaretLeft,
+  HourglassMedium,
+  Info,
+  MagnifyingGlass,
+  Sparkle,
+  UserPlus,
+} from "@phosphor-icons/react";
 import type { Conversation, UserSummary } from "@realm/contracts";
-import { Limits } from "@realm/contracts";
+import { DISAPPEAR_AFTER, disappearLabel, Limits } from "@realm/contracts";
 import { THEME_ORDER, themes } from "@realm/design-tokens";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -25,7 +32,7 @@ import { Chat } from "@/features/spaces/chat";
 import { Avatar, presenceLabel } from "@/features/spaces/person";
 import { ApiError, api } from "@/lib/api";
 import { cx } from "@/lib/cx";
-import { ConversationAvatar, NotE2eeChip } from "./parts";
+import { ConversationAvatar, WhoCanReadChip } from "./parts";
 
 /** One DM or group chat: who it's with, the chat, and its details. */
 export function ConversationView({ id }: { id: string }) {
@@ -83,6 +90,7 @@ export function ConversationView({ id }: { id: string }) {
   }
 
   const title = conversationTitle(c);
+  const secure = c.encryption === "mls";
   const other = c.type === "dm" ? c.recipients[0] : undefined;
   const otherStatus = other ? (presence[other.id] ?? "offline") : null;
   const around = c.recipients.filter((r) => presence[r.id] && presence[r.id] !== "offline").length;
@@ -119,7 +127,7 @@ export function ConversationView({ id }: { id: string }) {
               {title}
             </span>
             <span className="block truncate text-[0.85rem] text-fg-soft sm:hidden">
-              Not end-to-end encrypted yet
+              {secure ? "End-to-end encrypted" : other ? "Only you two" : "Only this group"}
             </span>
             <span
               className={cx(
@@ -137,7 +145,15 @@ export function ConversationView({ id }: { id: string }) {
             </span>
           </span>
         </button>
-        <NotE2eeChip onClick={() => setExplain(true)} className="max-sm:hidden" />
+        {!secure && (
+          <WhoCanReadChip
+            group={!other}
+            onClick={() => setExplain(true)}
+            // Medium widths leave the room to the person's name; Details says the same.
+            className="max-2xl:hidden"
+          />
+        )}
+        {!c.request && !c.awaiting && <Disappearing c={c} />}
         <ChatColour c={c} />
         <button
           type="button"
@@ -156,33 +172,46 @@ export function ConversationView({ id }: { id: string }) {
         </p>
       )}
       <div className="relative flex min-h-0 flex-1 flex-col">
-        <Chat
-          key={c.id}
-          room={c}
-          scope={scope}
-          presenceNote={
-            // The peek: in a DM, the other person's face while they're around.
-            other && otherStatus === "online" ? (
-              <span className="inline-flex items-center gap-2 px-1 text-[0.85rem] font-semibold text-presence">
-                <span className="grid size-6 place-items-center rounded-full shadow-[inset_0_0_0_1.5px_var(--r-presence)]">
-                  <Avatar user={other} size={20} />
+        {secure ? (
+          <div className="flex flex-1 flex-col items-center justify-center px-6 py-16 text-center">
+            <p className="font-display text-[1.4rem] font-bold text-fg">
+              This chat opens in the Realm app.
+            </p>
+            <p className="mt-2 max-w-[30rem] text-fg-soft">
+              It's end-to-end encrypted, so its messages are kept on your phone and the website
+              can't read them.
+            </p>
+          </div>
+        ) : (
+          <Chat
+            key={c.id}
+            room={c}
+            scope={scope}
+            presenceNote={
+              // The peek: in a DM, the other person's face while they're around.
+              other && otherStatus === "online" ? (
+                <span className="inline-flex items-center gap-2 px-1 text-[0.85rem] font-semibold text-presence">
+                  <span className="grid size-6 place-items-center rounded-full shadow-[inset_0_0_0_1.5px_var(--r-presence)]">
+                    <Avatar user={other} size={20} />
+                  </span>
+                  {other.displayName.split(/\s+/)[0]} is here
                 </span>
-                {other.displayName.split(/\s+/)[0]} is here
-              </span>
-            ) : null
-          }
-        />
+              ) : null
+            }
+          />
+        )}
       </div>
 
-      <Dialog open={explain} onClose={() => setExplain(false)} title="Not end-to-end encrypted yet">
+      <Dialog open={explain} onClose={() => setExplain(false)} title="Who can read this chat">
         <div className="space-y-3 text-fg-soft">
           <p>
-            Messages here are encrypted on the way and where they're stored, but Realm's servers can
-            read them, as with most chat apps today.
+            Only the people in it. If somebody reports a message, Realm's safety team sees that
+            message and nothing else.
           </p>
           <p>
-            End-to-end encryption for direct messages and group chats is planned before Realm opens
-            to everyone. This label changes when it arrives.
+            Your messages are kept on Realm's servers, so they're still here when you change phones.
+            That means this chat is not end-to-end encrypted. A chat that is has a lock, and opens
+            only in the Realm app.
           </p>
           <button type="button" onClick={() => setExplain(false)} className={pill("ghost", "md")}>
             Got it
@@ -214,6 +243,7 @@ function Details({
   const [adding, setAdding] = useState(false);
   const [query, setQuery] = useState("");
   const router = useRouter();
+  const secure = c.encryption === "mls";
   const group = c.type === "group_dm";
   const other = c.type === "dm" ? c.recipients[0] : undefined;
 
@@ -261,9 +291,20 @@ function Details({
     <div className="space-y-6">
       {notice && <FormNotice tone={notice.tone}>{notice.text}</FormNotice>}
       <p className="text-[0.92rem] text-fg-soft">
-        <span className="font-bold text-fg">Not end-to-end encrypted yet.</span> Messages here are
-        encrypted on the way and where they're stored, but Realm's servers can read them. End-to-end
-        encryption is planned before public launch.
+        {secure ? (
+          <>
+            <span className="font-bold text-fg">End-to-end encrypted.</span> Only the two of you can
+            read this chat, in the Realm app.
+          </>
+        ) : (
+          <>
+            <span className="font-bold text-fg">
+              Only {group ? "the people in this group" : "the two of you"} can open this chat.
+            </span>{" "}
+            If somebody reports a message, Realm's safety team sees that message. It's kept on
+            Realm's servers and isn't end-to-end encrypted.
+          </>
+        )}
       </p>
       {group && (
         <form noValidate onSubmit={rename} className="space-y-2">
@@ -470,6 +511,69 @@ function chatTint(id: string, chosen?: Conversation["colour"]) {
   return themes[THEME_ORDER[h % THEME_ORDER.length] ?? "mint"];
 }
 
+/** Disappearing messages: how long new messages last, for everyone in the conversation. */
+function Disappearing({ c }: { c: Conversation }) {
+  const [error, setError] = useState("");
+  const on = c.disappearAfter;
+  const pick = async (disappearAfter: number | null, close: () => void) => {
+    setError("");
+    try {
+      await updateConversation(c.id, { disappearAfter });
+      close();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "That didn't change. Try again.");
+    }
+  };
+  const label = on
+    ? `Disappearing messages: after ${disappearLabel(on)}`
+    : "Disappearing messages: off";
+  return (
+    <Popover
+      label={label}
+      buttonClass={cx(
+        "inline-flex h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-full px-2 text-[0.88rem] font-bold hover:bg-fg/8 aria-expanded:bg-fg/10",
+        on ? "bg-fg/10 text-fg" : "text-fg-soft hover:text-fg",
+      )}
+      panelClass="w-[17rem]"
+      button={
+        <>
+          <HourglassMedium aria-hidden="true" size={20} />
+          {on ? <span className="max-xl:hidden">{disappearLabel(on)}</span> : null}
+        </>
+      }
+    >
+      {(close) => (
+        <div className="p-2">
+          <p className="px-2 font-bold text-fg">Disappearing messages</p>
+          <p className="px-2 pt-1 pb-2 text-[0.85rem] text-fg-soft">
+            New messages go away by themselves, for everyone here. The time starts when a message is
+            sent.
+          </p>
+          {[null, ...DISAPPEAR_AFTER].map((seconds) => (
+            <button
+              key={seconds ?? "off"}
+              type="button"
+              aria-pressed={on === seconds}
+              onClick={() => void pick(seconds, close)}
+              className={cx(
+                "flex h-11 w-full items-center rounded-xl px-2 text-left font-semibold text-fg hover:bg-fg/8",
+                on === seconds && "bg-fg/10",
+              )}
+            >
+              {seconds === null ? "Off" : `After ${disappearLabel(seconds)}`}
+            </button>
+          ))}
+          {error && (
+            <p role="alert" className="px-2 pt-2 text-[0.85rem] text-danger">
+              {error}
+            </p>
+          )}
+        </div>
+      )}
+    </Popover>
+  );
+}
+
 /** Chat colour: anyone in the conversation picks it, and everyone in it sees it. */
 function ChatColour({ c }: { c: Conversation }) {
   const [error, setError] = useState("");
@@ -490,7 +594,7 @@ function ChatColour({ c }: { c: Conversation }) {
       button={
         <>
           <Sparkle aria-hidden="true" size={16} />
-          Chat colour
+          <span className="max-xl:sr-only">Chat colour</span>
         </>
       }
     >

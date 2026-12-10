@@ -13,9 +13,9 @@ import { useSheet } from "../sheet";
 import { Avatar } from "../social/avatar";
 import { type NativeTheme, useStyles, useTheme } from "../theme";
 
-const CLOSE_BG = "#14532d";
+export const CLOSE_BG = "#14532d";
 
-async function playNote(n: Note) {
+export async function playNote(n: Note) {
   if (!n.sound) return;
   try {
     const s = await api<Sound>(`/sounds/${n.sound.id}`);
@@ -30,12 +30,21 @@ async function playNote(n: Note) {
 }
 
 /** The thought bubble above a face. */
-function Bubble({ note, empty }: { note: Note | null; empty?: string }) {
+export function Bubble({
+  note,
+  empty,
+  wide,
+}: {
+  note: Note | null;
+  empty?: string;
+  /** On a profile there's room for more of it. */
+  wide?: boolean;
+}) {
   const { t } = useTheme();
   const s = useStyles(make);
   const close = note?.audience === "close_friends";
   return (
-    <View style={[s.bubble, close && { backgroundColor: CLOSE_BG }]}>
+    <View style={[s.bubble, wide && s.wide, close && { backgroundColor: CLOSE_BG }]}>
       {note?.sound ? (
         <View style={s.songRow}>
           <Icon name="MusicNotes" size={10} color={close ? "#ffffff" : t.colors.text} />
@@ -45,11 +54,13 @@ function Bubble({ note, empty }: { note: Note | null; empty?: string }) {
         </View>
       ) : null}
       {note?.text ? (
-        <Text style={[s.bubbleText, close && s.white]} numberOfLines={2}>
+        <Text style={[s.bubbleText, wide && s.wideText, close && s.white]} numberOfLines={2}>
           {note.text}
         </Text>
       ) : !note ? (
-        <Text style={[s.bubbleText, { color: t.colors.textSoft }]}>{empty}</Text>
+        <Text style={[s.bubbleText, wide && s.wideText, { color: t.colors.textSoft }]}>
+          {empty}
+        </Text>
       ) : null}
     </View>
   );
@@ -117,7 +128,9 @@ export function NotesRow() {
         accessibilityLabel={list.data.mine ? "Change your note" : "Share a note"}
         style={s.person}
       >
-        <Bubble note={list.data.mine} empty="Share a note" />
+        <View style={s.above}>
+          <Bubble note={list.data.mine} empty="Share a note" />
+        </View>
         <Avatar user={me} size={60} />
         <Text style={s.name}>Your note</Text>
       </Pressable>
@@ -129,7 +142,9 @@ export function NotesRow() {
           accessibilityLabel={`${n.author.displayName}'s note: ${n.text}${n.sound ? `, with ${n.sound.title}` : ""}`}
           style={s.person}
         >
-          <Bubble note={n} />
+          <View style={s.above}>
+            <Bubble note={n} />
+          </View>
           <Avatar user={n.author} size={60} />
           <Text style={s.name} numberOfLines={1}>
             {n.author.displayName.split(" ")[0]}
@@ -143,17 +158,18 @@ export function NotesRow() {
 const make = (t: NativeTheme) =>
   StyleSheet.create({
     row: { gap: 14, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8 },
-    person: { width: 76, alignItems: "center", paddingTop: 30 },
+    person: { width: 80, alignItems: "center" },
+    // The bubble sits on top of the face, only just touching it, however many lines it has.
+    above: { height: 46, justifyContent: "flex-end", marginBottom: -6, zIndex: 2 },
     bubble: {
-      position: "absolute",
-      top: 0,
-      zIndex: 2,
       maxWidth: 92,
       paddingHorizontal: 9,
       paddingVertical: 5,
       borderRadius: 14,
       backgroundColor: t.colors.surfaceRaised,
     },
+    wide: { maxWidth: 190, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 18 },
+    wideText: { fontSize: 13 * t.textScale, lineHeight: 17 * t.textScale },
     songRow: { flexDirection: "row", alignItems: "center", gap: 3 },
     bubbleSong: { fontFamily: t.fonts.bold, fontSize: 10.5 * t.textScale, color: t.colors.text },
     bubbleText: {

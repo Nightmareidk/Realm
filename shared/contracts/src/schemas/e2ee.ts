@@ -138,6 +138,8 @@ export const InitEncryptedGroupBody = z.object({
     .array(z.object({ deviceId: Snowflake, welcome: CiphertextBlob }))
     .min(1)
     .max(E2EE_LIMITS.devices * 2),
+  /** Start the chat's keys over: someone in it has a new phone, or lost their keys. */
+  replace: z.boolean().optional(),
 });
 
 export const SendEncryptedBody = z.object({

@@ -1,7 +1,10 @@
+import type { BanNotice } from "@realm/contracts";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, type TextInput, View } from "react-native";
+import { openPrivacy } from "@/ai-consent";
 import { alert } from "@/alert";
+import { BanPanel, banFrom } from "@/ban";
 import { FormScreen } from "@/screen";
 import { ApiError, api } from "@/server";
 import { useSession } from "@/session";
@@ -42,6 +45,7 @@ export default function SignIn() {
   const codeRef = useRef<TextInput>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [ban, setBan] = useState<BanNotice | null>(null);
   const loginRef = useRef<TextInput>(null);
   const passwordRef = useRef<TextInput>(null);
 
@@ -90,6 +94,8 @@ export default function SignIn() {
       router.replace("/home");
     } catch (err) {
       setDemoPending(false);
+      const found = banFrom(err);
+      if (found) return setBan(found);
       setNotice(
         err instanceof ApiError && err.code !== "INVALID_CODE"
           ? err.message
@@ -128,6 +134,8 @@ export default function SignIn() {
       router.replace("/home");
     } catch (err) {
       setPending(false);
+      const found = banFrom(err);
+      if (found) return setBan(found);
       if (err instanceof ApiError && err.code === "MFA_REQUIRED") {
         setAskCode(true);
         setTimeout(() => codeRef.current?.focus(), 50);
@@ -143,6 +151,24 @@ export default function SignIn() {
         setNotice(err instanceof ApiError ? err.message : "Something went wrong. Try again.");
       }
     }
+  }
+
+  if (ban) {
+    return (
+      <FormScreen>
+        <BanPanel
+          ban={ban}
+          onBack={() => {
+            setBan(null);
+            setPassword("");
+            setEmailCode("");
+            setCodeSent(false);
+            setAskCode(false);
+            setCode("");
+          }}
+        />
+      </FormScreen>
+    );
   }
 
   return (
@@ -251,6 +277,10 @@ export default function SignIn() {
           <Text style={s.acrossText}>New here?</Text>
           <TextLink label="Create your profile" onPress={() => router.replace("/sign-up")} />
         </View>
+        <View style={s.legal}>
+          <TextLink label="Privacy policy" style={s.legalText} onPress={() => openPrivacy()} />
+          <TextLink label="Terms" style={s.legalText} onPress={() => openPrivacy("/terms")} />
+        </View>
       </View>
     </FormScreen>
   );
@@ -268,5 +298,7 @@ const make = (t: NativeTheme) =>
       color: t.colors.textSoft,
     },
     across: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
+    legal: { flexDirection: "row", justifyContent: "center", gap: 20 },
+    legalText: { fontSize: 14 * t.textScale, color: t.colors.textSoft, textDecorationLine: "none" },
     acrossText: { fontFamily: t.fonts.body, fontSize: 16 * t.textScale, color: t.colors.textSoft },
   });

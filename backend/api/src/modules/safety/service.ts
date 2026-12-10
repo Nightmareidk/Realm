@@ -15,6 +15,7 @@ import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, or, schema, sql } fr
 import { layoutFromText } from "@realm/server-core";
 import type { Deps } from "../../deps";
 import { badRequest, conflict, forbidden, notFound } from "../../lib/errors";
+import { alive } from "../../lib/message-alive";
 import {
   MESSAGE_HIDDEN,
   summaryColumns,
@@ -153,7 +154,7 @@ export class SafetyService {
       const [row] = await this.db
         .select()
         .from(messages)
-        .where(and(eq(messages.id, target), isNull(messages.deletedAt)))
+        .where(and(eq(messages.id, target), alive()))
         .limit(1);
       if (!row) throw notFound("Message");
       const ctx = await roomAccess(this.db, row.channelId, userId); // you can only report what you can see

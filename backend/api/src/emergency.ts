@@ -6,9 +6,9 @@
  *   pnpm emergency signout <username>    one account, on every device
  *   pnpm emergency lock <username>       suspend an account and sign it out everywhere
  *   pnpm emergency unlock <username>     let a suspended account back in
- *   pnpm emergency staff <username> <admin|moderator|none>
- *                                        who can open the admin pages (the first admin is
- *                                        made here; after that, admins choose staff there)
+ *   pnpm emergency staff <username> <owner|admin|moderator|support|none>
+ *                                        who can open the admin pages (the owner is made
+ *                                        here; after that, the owner chooses staff there)
  *
  * Sessions end at once in the database. A running server may still trust a session from its
  * short cache for up to a minute (immediately, when Realm runs with Redis).
@@ -25,7 +25,7 @@ const say = (line: string) =>
   process.stdout.write(`${line}
 `);
 const USAGE =
-  "Use: signout-everyone | signout <username> | lock <username> | unlock <username> | staff <username> <admin|moderator|none>";
+  "Use: signout-everyone | signout <username> | lock <username> | unlock <username> | staff <username> <owner|admin|moderator|support|none>";
 
 const config = loadConfig();
 if (config.DATABASE_URL.startsWith("pglite:")) {
@@ -65,7 +65,10 @@ try {
     }
     case "lock": {
       const user = await person(name);
-      await deps.db.update(users).set({ status: "suspended" }).where(eq(users.id, user.id));
+      await deps.db
+        .update(users)
+        .set({ status: "suspended", bannedUntil: null })
+        .where(eq(users.id, user.id));
       const n = await revokeAllSessions(deps, deps.db, user.id);
       say(`Locked @${user.username} and signed them out of ${n} sessions.`);
       break;
@@ -76,13 +79,24 @@ try {
         say(`@${user.username} isn't locked (they're ${user.status}).`);
         break;
       }
-      await deps.db.update(users).set({ status: "active" }).where(eq(users.id, user.id));
+      await deps.db
+        .update(users)
+        .set({ status: "active", bannedUntil: null, deletionScheduledAt: null })
+        .where(eq(users.id, user.id));
       say(`Unlocked @${user.username}. They can sign in again.`);
       break;
     }
     case "staff": {
       const user = await person(name);
-      if (role !== "admin" && role !== "moderator" && role !== "none") throw new Error(USAGE);
+      if (
+        role !== "owner" &&
+        role !== "admin" &&
+        role !== "moderator" &&
+        role !== "support" &&
+        role !== "none"
+      ) {
+        throw new Error(USAGE);
+      }
       await deps.db
         .update(users)
         .set({ staffRole: role === "none" ? null : role })

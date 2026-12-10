@@ -12,6 +12,7 @@ import {
 } from "@realm/contracts";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { notFound } from "../../lib/errors";
 import { authOf, requireAuth } from "../../plugins/context";
 import type { E2eeChatService } from "./chat-service";
 
@@ -25,6 +26,15 @@ export const e2eeChatRoutes =
   (chats: E2eeChatService): FastifyPluginAsyncZod =>
   async (app) => {
     app.addHook("preHandler", requireAuth);
+    // Apps from before 0.1.5 can't get their encrypted chats back on a new phone, so they're told
+    // there are none and keep using ordinary ones.
+    app.addHook("preHandler", async (req) => {
+      const header = req.headers["x-realm-client"];
+      const v = typeof header === "string" ? /\/(\d+)\.(\d+)\.(\d+)/.exec(header) : null;
+      if (!v) return;
+      const [major = 0, minor = 0, patch = 0] = v.slice(1).map(Number);
+      if (major * 1e6 + minor * 1e3 + patch < 1_005) throw notFound("Encrypted chats");
+    });
 
     app.post(
       "/channels",
@@ -42,7 +52,12 @@ export const e2eeChatRoutes =
       "/channels/:channelId/group",
       { schema: { params: ByChannel, body: InitEncryptedGroupBody } },
       async (req, reply) => {
-        await chats.init(authOf(req), BigInt(req.params.channelId), req.body.welcomes);
+        await chats.init(
+          authOf(req),
+          BigInt(req.params.channelId),
+          req.body.welcomes,
+          req.body.replace,
+        );
         return reply.status(204).send();
       },
     );

@@ -1,14 +1,34 @@
-import type { Collection, FollowState, Post, Profile, Story } from "@realm/contracts";
+import type {
+  Collection,
+  FollowState,
+  Note,
+  NoteList,
+  Post,
+  Profile,
+  Story,
+} from "@realm/contracts";
 import { FlashList } from "@shopify/flash-list";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { useFocusEffect, useRouter } from "expo-router";
 import { type ReactNode, useCallback, useState } from "react";
-import { Linking, Pressable, Share, StyleSheet, Text, View } from "react-native";
+import {
+  Linking,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  Pressable,
+  Share,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import Animated, { ReduceMotion, useAnimatedStyle, withTiming } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { alert } from "../alert";
 import { postsChanged, useApi, usePosts } from "../data";
 import { dmParams, openDmWith } from "../e2ee/open-dm";
 import { Icon } from "../icon";
+import { Bubble, CLOSE_BG, playNote } from "../inbox/notes";
 import { useContentWidth } from "../layout";
 import { useLiveEvent } from "../live";
 import { useStories } from "../music/stories";
@@ -29,6 +49,9 @@ import { Verified } from "./verified";
 
 type Tab = "posts" | "clips" | "tagged" | "saved" | "archive";
 
+/** How much of the banner shows below the bar. */
+const BANNER = 130;
+
 const TAB_LABEL: Record<Tab, string> = {
   posts: "Posts",
   clips: "Clips",
@@ -42,7 +65,39 @@ const TAB_LABEL: Record<Tab, string> = {
  * or edit, then the grid of Posts, Clips and (yours only) Saved.
  */
 export function ProfileView({ username, top }: { username: string; top: ReactNode }) {
+  const s = useStyles(make);
+  const insets = useSafeAreaInsets();
+  // The banner runs up behind the bar; the bar turns solid once the banner has scrolled away.
+  const [solid, setSolid] = useState(false);
+  const back = useAnimatedStyle(() => ({
+    opacity: withTiming(solid ? 1 : 0, { duration: 180, reduceMotion: ReduceMotion.System }),
+  }));
+  return (
+    <View style={s.all}>
+      <ProfileBody username={username} headHeight={insets.top + BAR} onSolid={setSolid} />
+      <View style={s.over}>
+        <Animated.View style={[s.overSolid, back]} pointerEvents="none" />
+        {top}
+      </View>
+    </View>
+  );
+}
+
+/** The bar's own height, under the phone's status bar. */
+const BAR = 52;
+
+function ProfileBody({
+  username,
+  headHeight,
+  onSolid,
+}: {
+  username: string;
+  headHeight: number;
+  onSolid: (solid: boolean) => void;
+}) {
   const { t } = useTheme();
+  const notes = useApi<NoteList>("/notes");
+  const reloadNotes = notes.reload;
   const theme = t;
   const s = useStyles(make);
   const router = useRouter();
@@ -80,9 +135,10 @@ export function ProfileView({ username, top }: { username: string; top: ReactNod
   useFocusEffect(
     useCallback(() => {
       reload();
+      reloadNotes();
       // Back from watching one: a Story you deleted there is gone from the grid.
       if (storiesShown) reloadStories();
-    }, [reload, reloadStories, storiesShown]),
+    }, [reload, reloadNotes, reloadStories, storiesShown]),
   );
   useLiveEvent("PROFILE_COUNTS", (d) => {
     if (!profile || d.userId !== profile.user.id) return;
@@ -92,8 +148,18 @@ export function ProfileView({ username, top }: { username: string; top: ReactNod
     });
   });
 
-  if (error && !profile) return <Problem message={error} onRetry={reload} />;
-  if (!profile) return <Loading shape="profile" />;
+  if (error && !profile)
+    return (
+      <View style={{ paddingTop: headHeight }}>
+        <Problem message={error} onRetry={reload} />
+      </View>
+    );
+  if (!profile)
+    return (
+      <View style={{ paddingTop: headHeight }}>
+        <Loading shape="profile" />
+      </View>
+    );
 
   async function follow(next: "follow" | "unfollow") {
     if (!profile) return;
@@ -234,14 +300,35 @@ export function ProfileView({ username, top }: { username: string; top: ReactNod
     });
   }
 
+  const note =
+    (profile.isSelf
+      ? notes.data?.mine
+      : notes.data?.items.find((n) => n.author.id === profile.user.id)) ?? null;
+  /** Someone's thought in full, and its song if it has one. */
+  function openNote(n: Note) {
+    void playNote(n);
+    sheet({
+      title: `${n.author.displayName}'s thought`,
+      line: [n.text, n.sound ? `${n.sound.title} · ${n.sound.artist}` : ""]
+        .filter(Boolean)
+        .join("\n"),
+      actions: [{ label: "Reply", icon: "ChatCircle", onPress: message }],
+    });
+  }
+  const scrolls = {
+    onScroll: (e: NativeSyntheticEvent<NativeScrollEvent>) =>
+      onSolid(e.nativeEvent.contentOffset.y > BANNER - 40),
+    scrollEventThrottle: 32,
+    progressViewOffset: headHeight,
+  };
+
   const tabs: Tab[] = profile.isSelf
     ? ["posts", "clips", "tagged", "saved", "archive"]
     : ["posts", "clips", "tagged"];
 
   const header = (
     <View>
-      {top}
-      <Banner profile={profile} />
+      <Banner profile={profile} headHeight={headHeight} />
       <View style={s.body}>
         <View style={s.picRow}>
           <Pressable
@@ -274,6 +361,25 @@ export function ProfileView({ username, top }: { username: string; top: ReactNod
               <Avatar user={profile.user} size={88} />
             )}
           </Pressable>
+          {note || profile.isSelf ? (
+            <Pressable
+              onPress={() => (profile.isSelf ? router.push("/note") : note && openNote(note))}
+              accessibilityRole="button"
+              accessibilityLabel={
+                profile.isSelf
+                  ? note
+                    ? `Your thought: ${note.text}. Change it`
+                    : "Add a thought"
+                  : `${profile.user.displayName}'s thought: ${note?.text}`
+              }
+              hitSlop={8}
+              style={({ pressed }) => [s.thought, pressed && s.thoughtPressed]}
+            >
+              <Bubble note={note} empty="Add a thought" wide />
+              <View style={[s.dot, note?.audience === "close_friends" && s.dotClose]} />
+              <View style={[s.dotSmall, note?.audience === "close_friends" && s.dotClose]} />
+            </Pressable>
+          ) : null}
           <View style={s.who}>
             <View style={s.nameRow}>
               <Text style={s.name} accessibilityRole="header" numberOfLines={2}>
@@ -565,6 +671,7 @@ export function ProfileView({ username, top }: { username: string; top: ReactNod
   if (storiesShown) {
     return (
       <FlashList
+        {...scrolls}
         data={myStories.data?.items ?? []}
         numColumns={3}
         keyExtractor={(st) => st.id}
@@ -593,6 +700,7 @@ export function ProfileView({ username, top }: { username: string; top: ReactNod
 
   return (
     <FlashList
+      {...scrolls}
       data={list.items}
       numColumns={3}
       keyExtractor={(p) => p.id}
@@ -640,12 +748,12 @@ export function ProfileView({ username, top }: { username: string; top: ReactNod
   );
 }
 
-function Banner({ profile }: { profile: Profile }) {
+function Banner({ profile, headHeight }: { profile: Profile; headHeight: number }) {
   const { t } = useTheme();
   const s = useStyles(make);
   const fill = fillFor(profile.user.id, t);
   return (
-    <View style={s.banner}>
+    <View style={[s.banner, { height: BANNER + headHeight }]}>
       {profile.user.bannerUrl ? (
         <Image
           transition={150}
@@ -672,7 +780,10 @@ function Banner({ profile }: { profile: Profile }) {
         />
       )}
       <LinearGradient
-        colors={["rgba(11,11,14,0)", "rgba(11,11,14,0.7)"]}
+        // The page's own colour at both ends: the bar's words stay readable over any picture,
+        // and the banner melts into the page instead of stopping at a line.
+        colors={[`${t.colors.bg}b8`, `${t.colors.bg}26`, `${t.colors.bg}00`, t.colors.bg]}
+        locations={[0, 0.35, 0.6, 1]}
         style={StyleSheet.absoluteFill}
       />
     </View>
@@ -846,7 +957,29 @@ const make = (t: NativeTheme) =>
     },
     storyLiveText: { fontFamily: t.fonts.bold, fontSize: 11 * t.textScale },
     nameRow: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" },
-    banner: { height: 150, overflow: "hidden" },
+    all: { flex: 1 },
+    over: { position: "absolute", top: 0, left: 0, right: 0 },
+    overSolid: { ...StyleSheet.absoluteFill, backgroundColor: t.colors.bg },
+    banner: { overflow: "hidden" },
+    thought: { position: "absolute", left: 66, bottom: 78, zIndex: 3, alignItems: "flex-start" },
+    thoughtPressed: { transform: [{ scale: 0.97 }] },
+    dot: {
+      width: 9,
+      height: 9,
+      borderRadius: 5,
+      marginTop: -3,
+      marginLeft: 8,
+      backgroundColor: t.colors.surfaceRaised,
+    },
+    dotSmall: {
+      width: 5,
+      height: 5,
+      borderRadius: 3,
+      marginTop: 1,
+      marginLeft: 4,
+      backgroundColor: t.colors.surfaceRaised,
+    },
+    dotClose: { backgroundColor: CLOSE_BG },
     body: { paddingHorizontal: 16, marginTop: -40 },
     picRow: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
     pic: { borderRadius: 48, borderWidth: 4, borderColor: t.colors.bg },
