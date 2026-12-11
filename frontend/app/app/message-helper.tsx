@@ -1,14 +1,27 @@
 import * as Clipboard from "expo-clipboard";
 import { useRouter } from "expo-router";
-import { useState } from "react";
-import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  AccessibilityInfo,
+  Animated,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AiConsentView, useAiConsent } from "@/ai-consent";
+import { AiTag, HELPER_NAME, HelperAvatar } from "@/helper-bot";
 import { Icon } from "@/icon";
 import { ApiError, api } from "@/server";
 import { useSession } from "@/session";
 import { AppScreen, Loading, TopBar } from "@/social/screen";
 import { type NativeTheme, useStyles, useTheme } from "@/theme";
-import { Field, Lead, Notice, Pill } from "@/ui";
+import { Field, Notice, Pill } from "@/ui";
 
 /** Most characters the helper takes, and the most for a report's reason (the server checks too). */
 const MAX_MESSAGE = 1000;
@@ -39,8 +52,8 @@ function sayError(err: unknown, what: "write" | "report"): string {
 }
 
 /**
- * The AI message helper: you say what you want to say, and it writes a message you can copy into
- * a chat. It sees only what you type on this screen, never your chats, and only after you agree
+ * Realm Helper, the AI message helper, shown as a chatbot chat (pinned at the top of Messages):
+ * you say what you want to say, and it writes a message you can copy into a chat. It sees only what you type on this screen, never your chats, and only after you agree
  * to that text going to Groq, the AI service. Each answer is marked "AI answer" and can be
  * reported.
  */
@@ -63,10 +76,12 @@ export default function MessageHelper() {
   const [reason, setReason] = useState("");
   const [reportPending, setReportPending] = useState(false);
   const [notes, setNotes] = useState<Record<number, Note>>({});
+  const insets = useSafeAreaInsets();
+  const scroller = useRef<ScrollView>(null);
 
-  async function ask() {
+  async function ask(text?: string) {
     if (pending || consent !== "yes") return;
-    const asked = message.trim();
+    const asked = (text ?? message).trim();
     if (!asked) return setNotice("Type what you want to say first.");
     setNotice(null);
     setPending(true);
@@ -74,9 +89,9 @@ export default function MessageHelper() {
       const res = await api<{ answer: string; left: number }>("/helper/write", {
         body: { message: asked },
       });
-      setTurns((all) => [{ id: Date.now(), asked, answer: res.answer }, ...all]);
+      setTurns((all) => [...all, { id: Date.now(), asked, answer: res.answer }]);
       setLeft(res.left);
-      setMessage("");
+      if (text === undefined) setMessage("");
     } catch (err) {
       setNotice(sayError(err, "write"));
       if (err instanceof ApiError && err.status === 401) router.replace("/sign-in");
@@ -132,7 +147,7 @@ export default function MessageHelper() {
   if (consent !== "yes" || details) {
     return (
       <AppScreen>
-        <TopBar title="Message helper" />
+        <TopBar title={HELPER_NAME} />
         {consent === "checking" ? (
           <Loading />
         ) : (
@@ -152,160 +167,351 @@ export default function MessageHelper() {
     );
   }
 
+  const send = (text?: string) => {
+    ask(text);
+  };
+
   return (
     <AppScreen>
-      <TopBar title="Message helper" />
-      <KeyboardAvoidingView behavior="padding" style={s.fill}>
-        <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled">
-          <Lead>Say what you want to say, and get a ready message to send. 20 a day.</Lead>
-          <View style={s.form}>
-            {notice ? <Notice>{notice}</Notice> : null}
-            <Field
-              label="What do you want to say?"
-              hint="For example: ask the group to move the meeting to Friday, politely."
-              value={message}
-              onChangeText={setMessage}
-              maxLength={MAX_MESSAGE}
-              multiline
-              style={s.box}
-            />
-            <Pressable
-              onPress={() => setDetails(true)}
-              accessibilityRole="button"
-              accessibilityLabel="Your text goes to Groq, an AI service. Details"
-              style={({ pressed }) => [s.sent, pressed && { opacity: 0.7 }]}
-            >
-              <Icon name="ShieldCheck" size={18} color={t.colors.textSoft} />
-              <Text style={s.sentText}>
-                Your text goes to Groq, an AI service. <Text style={s.sentLink}>Details</Text>
-              </Text>
-            </Pressable>
-            <Pill label="Write it for me" pendingLabel="Writing" pending={pending} onPress={ask} />
-            {left !== null ? (
-              <Text style={s.left}>
-                {left === 1 ? "1 message left today" : `${left} messages left today`}
-              </Text>
-            ) : null}
+      <TopBar
+        title={HELPER_NAME}
+        right={
+          <Pressable
+            onPress={() => setDetails(true)}
+            accessibilityRole="button"
+            accessibilityLabel="What the helper sends, and turning it off"
+            style={s.headIcon}
+          >
+            <Icon name="ShieldCheck" size={22} color={t.colors.text} />
+          </Pressable>
+        }
+      />
+      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={s.fill}>
+        <ScrollView
+          ref={scroller}
+          contentContainerStyle={s.body}
+          keyboardShouldPersistTaps="handled"
+          onContentSizeChange={() => scroller.current?.scrollToEnd({ animated: true })}
+        >
+          <View style={s.intro}>
+            <HelperAvatar size={72} />
+            <View style={s.introName}>
+              <Text style={s.introTitle}>{HELPER_NAME}</Text>
+              <AiTag />
+            </View>
+            <Text style={s.introLine}>
+              A chatbot that writes messages for you. It only sees what you type here, never your
+              chats.
+            </Text>
           </View>
-          <View style={s.list}>
-            {turns.map((turn) => {
-              const note = notes[turn.id];
-              const done = note?.tone === "done";
-              return (
-                <View key={turn.id} style={s.turn}>
-                  <Text style={s.asked}>{turn.asked}</Text>
-                  <View style={s.answer}>
-                    <Text style={s.label}>AI answer</Text>
-                    <Text style={s.text} selectable>
-                      {turn.answer}
-                    </Text>
-                    <View style={s.actions}>
+          <BotBubble>
+            <Text style={s.text}>
+              Hi! Tell me what you want to say and who it's for, and I'll write it. You can copy it
+              into any chat.
+            </Text>
+          </BotBubble>
+          {turns.length === 0 ? (
+            <View style={s.ideas}>
+              {IDEAS.map((idea) => (
+                <Pressable
+                  key={idea}
+                  onPress={() => send(idea)}
+                  disabled={pending}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Try: ${idea}`}
+                  style={({ pressed }) => [s.idea, pressed && { opacity: 0.7 }]}
+                >
+                  <Text style={s.ideaText}>{idea}</Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
+          {turns.map((turn) => {
+            const note = notes[turn.id];
+            const done = note?.tone === "done";
+            return (
+              <View key={turn.id} style={s.turn}>
+                <View style={s.mine}>
+                  <Text style={s.mineText}>{turn.asked}</Text>
+                </View>
+                <BotBubble>
+                  <Text style={s.label}>AI answer</Text>
+                  <Text style={s.text} selectable>
+                    {turn.answer}
+                  </Text>
+                </BotBubble>
+                <View style={s.actions}>
+                  <Pill
+                    kind="quiet"
+                    size="md"
+                    label={copied === turn.id ? "Copied" : "Copy"}
+                    onPress={() => copy(turn)}
+                  />
+                  {done || reporting === turn.id ? null : (
+                    <Pill kind="quiet" size="md" label="Report" onPress={() => openReport(turn)} />
+                  )}
+                </View>
+                {reporting === turn.id ? (
+                  <View style={s.report}>
+                    <Field
+                      label="Why are you reporting this answer?"
+                      hint="A few words, for example: it's rude, or it's wrong."
+                      value={reason}
+                      onChangeText={setReason}
+                      maxLength={MAX_REASON}
+                    />
+                    <View style={s.actionsRow}>
+                      <Pill
+                        size="md"
+                        label="Send report"
+                        pendingLabel="Sending"
+                        pending={reportPending}
+                        onPress={() => report(turn)}
+                      />
                       <Pill
                         kind="quiet"
                         size="md"
-                        label={copied === turn.id ? "Copied" : "Copy"}
-                        onPress={() => copy(turn)}
+                        label="Cancel"
+                        onPress={() => setReporting(null)}
                       />
-                      {done || reporting === turn.id ? null : (
-                        <Pill
-                          kind="quiet"
-                          size="md"
-                          label="Report"
-                          onPress={() => openReport(turn)}
-                        />
-                      )}
                     </View>
-                    {reporting === turn.id ? (
-                      <View style={s.report}>
-                        <Field
-                          label="Why are you reporting this answer?"
-                          hint="A few words, for example: it's rude, or it's wrong."
-                          value={reason}
-                          onChangeText={setReason}
-                          maxLength={MAX_REASON}
-                        />
-                        <View style={s.actions}>
-                          <Pill
-                            size="md"
-                            label="Send report"
-                            pendingLabel="Sending"
-                            pending={reportPending}
-                            onPress={() => report(turn)}
-                          />
-                          <Pill
-                            kind="quiet"
-                            size="md"
-                            label="Cancel"
-                            onPress={() => setReporting(null)}
-                          />
-                        </View>
-                      </View>
-                    ) : null}
-                    {note ? (
-                      done ? (
-                        <Text style={s.done} accessibilityLiveRegion="polite">
-                          {note.text}
-                        </Text>
-                      ) : (
-                        <Notice>{note.text}</Notice>
-                      )
-                    ) : null}
                   </View>
-                </View>
-              );
-            })}
-          </View>
+                ) : null}
+                {note ? (
+                  done ? (
+                    <Text style={s.done} accessibilityLiveRegion="polite">
+                      {note.text}
+                    </Text>
+                  ) : (
+                    <Notice>{note.text}</Notice>
+                  )
+                ) : null}
+              </View>
+            );
+          })}
+          {pending ? (
+            <BotBubble>
+              <Typing />
+            </BotBubble>
+          ) : null}
+          {notice ? <Notice>{notice}</Notice> : null}
         </ScrollView>
+        <View style={[s.composer, { paddingBottom: Math.max(insets.bottom, 10) }]}>
+          <View style={s.inputRow}>
+            <TextInput
+              value={message}
+              onChangeText={setMessage}
+              placeholder="Message Realm Helper"
+              placeholderTextColor={t.colors.textSoft}
+              maxLength={MAX_MESSAGE}
+              multiline
+              numberOfLines={1}
+              style={s.input}
+              accessibilityLabel="What do you want to say?"
+            />
+            <Pressable
+              onPress={() => send()}
+              disabled={pending || !message.trim()}
+              accessibilityRole="button"
+              accessibilityLabel="Send to Realm Helper"
+              accessibilityState={{ disabled: pending || !message.trim() }}
+              style={[s.sendButton, (pending || !message.trim()) && { opacity: 0.4 }]}
+            >
+              <Icon name="ArrowUpBold" size={20} color="#ffffff" />
+            </Pressable>
+          </View>
+          <Text style={s.small}>
+            Goes to Groq, an AI service. It can be wrong.
+            {left !== null ? ` ${left} left today.` : ""}
+          </Text>
+        </View>
       </KeyboardAvoidingView>
     </AppScreen>
+  );
+}
+
+/** Ideas to tap before the first message, so people see what the helper is for. */
+const IDEAS = [
+  "Say happy birthday to my best friend",
+  "Ask the group to move plans to Friday, politely",
+  "Say sorry I missed the call",
+];
+
+/** The helper's side of the chat: its picture next to a bubble. */
+function BotBubble({ children }: { children: ReactNode }) {
+  const s = useStyles(make);
+  return (
+    <View style={s.botRow}>
+      <HelperAvatar size={30} />
+      <View style={s.bot}>{children}</View>
+    </View>
+  );
+}
+
+/** Three dots while the helper writes. Still when the phone asks for less motion. */
+function Typing() {
+  const s = useStyles(make);
+  const dots = useRef([0, 1, 2].map(() => new Animated.Value(0.3))).current;
+  useEffect(() => {
+    let loop: Animated.CompositeAnimation | null = null;
+    let stopped = false;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((reduce) => {
+        if (reduce || stopped) return;
+        loop = Animated.loop(
+          Animated.stagger(
+            160,
+            dots.map((d) =>
+              Animated.sequence([
+                Animated.timing(d, { toValue: 1, duration: 280, useNativeDriver: true }),
+                Animated.timing(d, { toValue: 0.3, duration: 280, useNativeDriver: true }),
+              ]),
+            ),
+          ),
+        );
+        loop.start();
+      })
+      .catch(() => {});
+    return () => {
+      stopped = true;
+      loop?.stop();
+    };
+  }, [dots]);
+  return (
+    <View
+      style={s.typing}
+      accessibilityLabel="Realm Helper is writing"
+      accessibilityLiveRegion="polite"
+    >
+      {dots.map((d, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: three fixed dots
+        <Animated.View key={i} style={[s.typingDot, { opacity: d }]} />
+      ))}
+    </View>
   );
 }
 
 const make = (t: NativeTheme) =>
   StyleSheet.create({
     fill: { flex: 1 },
-    body: { paddingHorizontal: 20, paddingTop: 20, paddingBottom: 40, gap: 4 },
-    form: { marginTop: 20, gap: 14 },
-    box: { minHeight: 120, paddingVertical: 14, textAlignVertical: "top" },
-    sent: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 },
-    sentText: {
-      flex: 1,
+    headIcon: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+    body: { paddingHorizontal: 16, paddingTop: 20, paddingBottom: 24, gap: 14 },
+    intro: { alignItems: "center", gap: 8, paddingBottom: 10 },
+    introName: { flexDirection: "row", alignItems: "center", gap: 6 },
+    introTitle: {
+      fontFamily: t.fonts.displayBold,
+      fontSize: 20 * t.textScale,
+      color: t.colors.text,
+    },
+    introLine: {
+      maxWidth: 320,
+      textAlign: "center",
       fontFamily: t.fonts.body,
       fontSize: 14 * t.textScale,
       lineHeight: 20 * t.textScale,
       color: t.colors.textSoft,
     },
-    sentLink: { fontFamily: t.fonts.bold, color: t.colors.text },
-    left: { fontFamily: t.fonts.body, fontSize: 14 * t.textScale, color: t.colors.textSoft },
-    list: { marginTop: 24, gap: 18 },
-    turn: { gap: 8 },
-    asked: {
-      alignSelf: "flex-end",
-      maxWidth: "85%",
+    botRow: { flexDirection: "row", alignItems: "flex-end", gap: 8, maxWidth: "88%" },
+    bot: {
+      flexShrink: 1,
       paddingHorizontal: 14,
       paddingVertical: 10,
-      borderRadius: 18,
+      borderRadius: 20,
+      borderBottomLeftRadius: 6,
       backgroundColor: t.colors.surfaceRaised,
+      gap: 4,
+    },
+    mine: {
+      alignSelf: "flex-end",
+      maxWidth: "80%",
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      borderRadius: 20,
+      borderBottomRightRadius: 6,
+      backgroundColor: t.colors.accent,
+    },
+    mineText: {
       fontFamily: t.fonts.body,
-      fontSize: 15 * t.textScale,
-      color: t.colors.textSoft,
+      fontSize: 16 * t.textScale,
+      lineHeight: 22 * t.textScale,
+      color: t.colors.onAccent,
     },
-    answer: {
-      padding: 14,
-      borderRadius: 18,
-      borderWidth: 1,
-      borderColor: t.colors.border,
-      backgroundColor: t.colors.surface,
-      gap: 6,
+    ideas: { gap: 8, paddingLeft: 38 },
+    idea: {
+      alignSelf: "flex-start",
+      paddingHorizontal: 14,
+      minHeight: 40,
+      justifyContent: "center",
+      borderRadius: 999,
+      borderWidth: 1.5,
+      borderColor: t.colors.borderStrong,
     },
+    ideaText: { fontFamily: t.fonts.bold, fontSize: 14 * t.textScale, color: t.colors.text },
+    turn: { gap: 8 },
     label: {
       fontFamily: t.fonts.bold,
-      fontSize: 12 * t.textScale,
+      fontSize: 11.5 * t.textScale,
       letterSpacing: 0.4,
       color: t.colors.accent,
     },
-    text: { fontFamily: t.fonts.body, fontSize: 16 * t.textScale, color: t.colors.text },
-    actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-    report: { gap: 10, marginTop: 4 },
-    done: { fontFamily: t.fonts.body, fontSize: 14 * t.textScale, color: t.colors.textSoft },
+    text: {
+      fontFamily: t.fonts.body,
+      fontSize: 16 * t.textScale,
+      lineHeight: 22 * t.textScale,
+      color: t.colors.text,
+    },
+    actions: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingLeft: 38 },
+    actionsRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+    report: { gap: 10, paddingLeft: 38 },
+    done: {
+      paddingLeft: 38,
+      fontFamily: t.fonts.body,
+      fontSize: 14 * t.textScale,
+      color: t.colors.textSoft,
+    },
+    typing: { flexDirection: "row", gap: 5, paddingVertical: 6 },
+    typingDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: t.colors.textSoft },
+    composer: {
+      paddingHorizontal: 12,
+      paddingTop: 8,
+      gap: 6,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: t.colors.border,
+      backgroundColor: t.colors.bg,
+    },
+    inputRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      paddingLeft: 16,
+      paddingRight: 5,
+      paddingVertical: 5,
+      borderRadius: 24,
+      borderWidth: 1,
+      borderColor: t.colors.borderStrong,
+      backgroundColor: t.colors.surface,
+    },
+    input: {
+      flex: 1,
+      minHeight: 24,
+      maxHeight: 120,
+      paddingVertical: 8,
+      fontFamily: t.fonts.body,
+      fontSize: 16 * t.textScale,
+      color: t.colors.text,
+    },
+    sendButton: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: "#ff6a5c",
+    },
+    small: {
+      textAlign: "center",
+      fontFamily: t.fonts.body,
+      fontSize: 12 * t.textScale,
+      color: t.colors.textSoft,
+    },
   });

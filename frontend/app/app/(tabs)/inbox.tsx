@@ -5,6 +5,7 @@ import { FlatList, Platform, Pressable, StyleSheet, Text, View } from "react-nat
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { chatAccent } from "@/chat/colour";
 import { syncE2ee, useE2eeStatus } from "@/e2ee";
+import { HelperRow } from "@/helper-bot";
 import { Icon } from "@/icon";
 import { Friends } from "@/inbox/friends";
 import { NotesRow } from "@/inbox/notes";
@@ -187,14 +188,6 @@ export default function Inbox() {
           </Text>
           <View style={s.headActions}>
             <Pressable
-              onPress={() => router.push("/message-helper")}
-              accessibilityRole="button"
-              accessibilityLabel="Message helper: AI writes a message for you"
-              style={s.icon}
-            >
-              <Icon name="Sparkle" size={25} color={t.colors.text} />
-            </Pressable>
-            <Pressable
               onPress={() => router.push("/new-message")}
               accessibilityRole="button"
               accessibilityLabel="New message"
@@ -289,7 +282,10 @@ export default function Inbox() {
           )}
           ListHeaderComponent={
             filter === "all" ? (
-              <NotesRow />
+              <>
+                <NotesRow />
+                <HelperRow />
+              </>
             ) : filter === "requests" && items.length ? (
               <Text style={s.requestsNote}>
                 Messages from people you don't follow. They won't know you've seen them until you

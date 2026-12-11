@@ -24,8 +24,9 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
   {
     version: "0.1.6",
     date: "2026-12-12",
-    title: "A new icon and sign-in by email code",
+    title: "Realm Helper, a new icon and sign-in by email code",
     highlights: [
+      "Realm Helper is now a chat at the top of Messages. Tell it what to say and it writes the message.",
       "Realm has a new icon: a moon on a sunset.",
       "You sign in with a 4-digit code we email you. No password to type.",
     ],
@@ -35,6 +36,13 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
         items: [
           "On the app and the website you sign in with a 4-digit code sent to your email. It works once, for 10 minutes.",
           "You still choose a password when you sign up. It confirms big steps, like deleting your account.",
+        ],
+      },
+      {
+        heading: "Realm Helper",
+        items: [
+          "The message helper is now Realm Helper, an AI chatbot pinned at the top of your chats in the app.",
+          "Chat with it like with a friend: tap an idea or type what you want to say, and it writes the message for you to copy. It's marked AI, and every answer can be reported.",
         ],
       },
       {
