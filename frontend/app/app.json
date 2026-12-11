@@ -3,7 +3,7 @@
     "name": "Realm",
     "slug": "realm",
     "scheme": "realm",
-    "version": "0.1.5",
+    "version": "0.1.6",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -12,7 +12,8 @@
       "package": "com.tomyrealm",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#091321"
+        "backgroundImage": "./assets/adaptive-icon-background.png",
+        "backgroundColor": "#ff6a5c"
       },
       "allowBackup": false,
       "permissions": ["android.permission.RECORD_AUDIO"],

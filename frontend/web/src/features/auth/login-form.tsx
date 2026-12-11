@@ -1,25 +1,28 @@
 "use client";
 
 import type { AuthResult, BanNotice } from "@realm/contracts";
-import Link from "next/link";
-import { type FormEvent, type ReactNode, useRef, useState } from "react";
-import {
-  FormNotice,
-  focusFirstError,
-  PasswordField,
-  SubmitButton,
-  TextField,
-} from "@/components/form";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { FormNotice, focusFirstError, SubmitButton, TextField } from "@/components/form";
 import { textLink } from "@/components/pill";
 import { ApiError, api } from "@/lib/api";
 import { BanPanel } from "./ban-panel";
 import { waitFor } from "./wait";
 
-type Errors = { login?: string; password?: string; code?: string };
+type Errors = { login?: string; emailCode?: string; code?: string };
 
+/** Seconds before another code can be asked for. */
+const RESEND_WAIT = 30;
+
+/**
+ * Sign in with a 4-digit code emailed to you: the only way in for now (the password still
+ * confirms deleting your account and the like). Two-step sign-in asks for the app's code too.
+ */
 export function LoginForm({ next }: { next: string }) {
   const [login, setLogin] = useState("");
-  const [password, setPassword] = useState("");
+  const [emailCode, setEmailCode] = useState("");
+  const [codeSent, setCodeSent] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [wait, setWait] = useState(0);
   const [errors, setErrors] = useState<Errors>({});
   const [notice, setNotice] = useState<ReactNode>("");
   const [pending, setPending] = useState(false);
@@ -30,39 +33,66 @@ export function LoginForm({ next }: { next: string }) {
   const [code, setCode] = useState("");
   const codeRef = useRef<HTMLInputElement>(null);
   const loginRef = useRef<HTMLInputElement>(null);
-  const passwordRef = useRef<HTMLInputElement>(null);
+  const emailCodeRef = useRef<HTMLInputElement>(null);
 
-  const reset = (
-    <Link href="/forgot" className={textLink}>
-      reset your password
-    </Link>
-  );
+  useEffect(() => {
+    if (wait <= 0) return;
+    const timer = setTimeout(() => setWait((w) => w - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [wait]);
+
+  const sendCode = async () => {
+    if (!login.trim()) {
+      setErrors({ login: "Enter your email or username." });
+      loginRef.current?.focus();
+      return;
+    }
+    if (sending || wait > 0) return;
+    setSending(true);
+    setErrors({});
+    setNotice("");
+    try {
+      await api("/auth/login/code/send", { body: { login: login.trim() } });
+      setCodeSent(true);
+      setEmailCode("");
+      setWait(RESEND_WAIT);
+      setTimeout(() => emailCodeRef.current?.focus(), 0);
+    } catch (err) {
+      setNotice(err instanceof ApiError ? err.message : "Couldn't send the code. Try again.");
+    } finally {
+      setSending(false);
+    }
+  };
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (pending) return;
+    if (pending || sending) return;
+    if (!codeSent) {
+      await sendCode();
+      return;
+    }
     setNotice("");
     const found: Errors = {};
     if (!login.trim()) found.login = "Enter your email or username.";
-    if (!password) found.password = "Enter your password.";
+    if (!/^\d{4}$/.test(emailCode)) found.emailCode = "Enter the 4-digit code.";
     if (askCode && !code.trim()) found.code = "Enter the code from your app.";
     setErrors(found);
     if (found.code) {
       codeRef.current?.focus();
       return;
     }
-    if (found.login || found.password) {
+    if (found.login || found.emailCode) {
       focusFirstError(found, [
         ["login", loginRef],
-        ["password", passwordRef],
+        ["emailCode", emailCodeRef],
       ]);
       return;
     }
 
     setPending(true);
     try {
-      const result = await api<AuthResult>("/auth/login", {
-        body: { login: login.trim(), password, ...(askCode ? { code: code.trim() } : {}) },
+      const result = await api<AuthResult>("/auth/login/code", {
+        body: { login: login.trim(), emailCode, ...(askCode ? { code: code.trim() } : {}) },
       });
       if (result.welcomeBack) {
         setWelcome(
@@ -85,22 +115,18 @@ export function LoginForm({ next }: { next: string }) {
         setTimeout(() => codeRef.current?.focus(), 0);
         return;
       }
-      if (err.code === "INVALID_CODE") {
+      if (err.code === "INVALID_CODE" && askCode) {
         setErrors({ code: "That code isn't right. Try the newest one, or a backup code." });
         codeRef.current?.select();
         return;
       }
-      if (err.code === "INVALID_CREDENTIALS") {
-        setNotice(<>That email or username and password don't match. Try again, or {reset}.</>);
-        passwordRef.current?.select();
+      if (err.code === "INVALID_CODE" || err.code === "INVALID_CREDENTIALS") {
+        setErrors({ emailCode: "That code isn't right or has expired. Send a new one." });
+        emailCodeRef.current?.select();
         return;
       }
       if (err.code === "RATE_LIMITED") {
-        setNotice(
-          <>
-            Too many tries. {waitFor(err.retryAfter)}, or {reset}.
-          </>,
-        );
+        setNotice(<>Too many tries. {waitFor(err.retryAfter)}.</>);
         return;
       }
       if (err.code === "ACCOUNT_SUSPENDED") {
@@ -123,7 +149,8 @@ export function LoginForm({ next }: { next: string }) {
             className={textLink}
             onClick={() => {
               setBan(null);
-              setPassword("");
+              setEmailCode("");
+              setCodeSent(false);
               setAskCode(false);
               setCode("");
             }}
@@ -153,25 +180,39 @@ export function LoginForm({ next }: { next: string }) {
         error={errors.login}
         inputRef={loginRef}
       />
-      <div>
-        <PasswordField
-          label="Password"
-          name="password"
-          autoComplete="current-password"
-          value={password}
-          onChange={(e) => {
-            setPassword(e.target.value);
-            if (errors.password) setErrors((x) => ({ ...x, password: undefined }));
-          }}
-          error={errors.password}
-          inputRef={passwordRef}
-        />
-        <p className="mt-3 text-[0.95rem]">
-          <Link href="/forgot" className={textLink}>
-            Forgot your password?
-          </Link>
+      {codeSent ? (
+        <div>
+          <TextField
+            label="4-digit code from your email"
+            hint="It works once, for 10 minutes. Check spam if it's not there."
+            name="emailCode"
+            autoComplete="one-time-code"
+            inputMode="numeric"
+            maxLength={4}
+            value={emailCode}
+            onChange={(e) => {
+              setEmailCode(e.target.value.replace(/\D/g, "").slice(0, 4));
+              if (errors.emailCode) setErrors((x) => ({ ...x, emailCode: undefined }));
+            }}
+            error={errors.emailCode}
+            inputRef={emailCodeRef}
+          />
+          <p className="mt-3 text-[0.95rem]">
+            <button
+              type="button"
+              className={textLink}
+              disabled={wait > 0 || sending}
+              onClick={() => void sendCode()}
+            >
+              {wait > 0 ? `Send a new code in ${wait}s` : "Send a new code"}
+            </button>
+          </p>
+        </div>
+      ) : (
+        <p className="text-[0.95rem] text-fg-soft">
+          We'll email you a 4-digit code that signs you in once.
         </p>
-      </div>
+      )}
       {askCode && (
         <TextField
           label="Code from your authenticator app"
@@ -189,8 +230,12 @@ export function LoginForm({ next }: { next: string }) {
           inputRef={codeRef}
         />
       )}
-      <SubmitButton pending={pending} pendingLabel="Signing in" className="w-full">
-        Sign in
+      <SubmitButton
+        pending={pending || sending}
+        pendingLabel={codeSent ? "Signing in" : "Sending"}
+        className="w-full"
+      >
+        {codeSent ? "Sign in" : "Email me a code"}
       </SubmitButton>
     </form>
   );

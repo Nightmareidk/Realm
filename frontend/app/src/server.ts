@@ -113,7 +113,7 @@ function toApiError(res: Response, data: unknown): ApiError {
  * browser preview stands in for the Android app.
  */
 export const CLIENT_PLATFORM = Platform.OS === "web" ? "android" : Platform.OS;
-export const CLIENT_VERSION = Constants.expoConfig?.version ?? "0.1.5";
+export const CLIENT_VERSION = Constants.expoConfig?.version ?? "0.1.6";
 const CLIENT = `${CLIENT_PLATFORM}/${CLIENT_VERSION}`;
 
 /**

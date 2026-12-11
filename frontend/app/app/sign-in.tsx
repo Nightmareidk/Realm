@@ -19,6 +19,13 @@ const REVIEW_EMAIL = (process.env.EXPO_PUBLIC_REVIEW_EMAIL ?? "").trim();
 const REVIEW_CODE = (process.env.EXPO_PUBLIC_REVIEW_CODE ?? "").trim();
 const HAS_DEMO = REVIEW_EMAIL.includes("@") && /^\d{4}$/.test(REVIEW_CODE);
 
+/**
+ * Signing in with a password, offered only when the build says so. Without it, the code emailed to
+ * you is the only way in (the password still confirms deleting your account and the like).
+ * This is off for now only: build with EXPO_PUBLIC_PASSWORD_SIGN_IN=on to bring the password option back.
+ */
+const PASSWORD_SIGN_IN = process.env.EXPO_PUBLIC_PASSWORD_SIGN_IN === "on";
+
 /** Seconds before another one-time code can be asked for. */
 const RESEND_WAIT = 30;
 
@@ -214,9 +221,7 @@ export default function SignIn() {
               />
             </>
           ) : (
-            <Text style={s.hint}>
-              We'll email you a 4-digit code that signs you in once. No password needed.
-            </Text>
+            <Text style={s.hint}>We'll email you a 4-digit code that signs you in once.</Text>
           )
         ) : (
           <Field
@@ -249,10 +254,12 @@ export default function SignIn() {
             onSubmitEditing={submit}
           />
         ) : null}
-        <TextLink
-          label={byCode ? "Use your password instead" : "Sign in with a one-time code instead"}
-          onPress={switchMode}
-        />
+        {PASSWORD_SIGN_IN ? (
+          <TextLink
+            label={byCode ? "Use your password instead" : "Sign in with a one-time code instead"}
+            onPress={switchMode}
+          />
+        ) : null}
         {byCode ? null : (
           <TextLink label="Forgot your password?" onPress={() => router.push("/forgot")} />
         )}

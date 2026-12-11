@@ -66,6 +66,11 @@ const Env = z.object({
   /** With "testers": the account ids (comma-separated) that get encrypted chats. */
   REALM_E2EE_TESTERS: z.string().default(""),
   /**
+   * Signing in with a password. "off": only the emailed one-time code signs anyone in (the
+   * password still confirms deleting an account and other things that can't be undone).
+   */
+  REALM_PASSWORD_SIGN_IN: z.enum(["on", "off"]).default("on"),
+  /**
    * Object storage for uploads, any S3-compatible service. Cloudflare R2:
    * S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com, S3_REGION=auto. Unset in
    * development: files go to REALM_LOCAL_MEDIA_DIR on this machine instead.

@@ -22,6 +22,28 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.1.6",
+    date: "2026-12-12",
+    title: "A new icon and sign-in by email code",
+    highlights: [
+      "Realm has a new icon: a moon on a sunset.",
+      "You sign in with a 4-digit code we email you. No password to type.",
+    ],
+    sections: [
+      {
+        heading: "Signing in",
+        items: [
+          "On the app and the website you sign in with a 4-digit code sent to your email. It works once, for 10 minutes.",
+          "You still choose a password when you sign up. It confirms big steps, like deleting your account.",
+        ],
+      },
+      {
+        heading: "Look",
+        items: ["A new app icon: a crescent moon on a sunset."],
+      },
+    ],
+  },
+  {
     version: "0.1.5",
     date: "2026-12-10",
     title: "A new look for making things",

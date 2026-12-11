@@ -17,6 +17,7 @@ export const ErrorCode = z.enum([
   "INTERNAL",
   // auth
   "INVALID_CREDENTIALS",
+  "PASSWORD_SIGN_IN_OFF",
   "EMAIL_TAKEN",
   "USERNAME_TAKEN",
   "USERNAME_RESERVED",

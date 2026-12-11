@@ -272,6 +272,43 @@ describe("login & sessions", () => {
     expect((await withCode(code as string)).statusCode).toBe(401); // used up
   });
 
+  it("turns password sign-in away when it's switched off, while the emailed code still works", async () => {
+    const { account } = await register();
+    const config = t.deps.config as { REALM_PASSWORD_SIGN_IN: "on" | "off" };
+    config.REALM_PASSWORD_SIGN_IN = "off";
+    try {
+      const res = await t.app.inject({
+        method: "POST",
+        url: "/v1/auth/login",
+        headers: browser(),
+        payload: { login: account.username, password: account.password },
+        remoteAddress: nextIp(),
+      });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error.code).toBe("PASSWORD_SIGN_IN_OFF");
+      expect(sessionCookie(res)).toBeUndefined();
+
+      await t.app.inject({
+        method: "POST",
+        url: "/v1/auth/login/code/send",
+        headers: browser(),
+        payload: { login: account.username },
+        remoteAddress: nextIp(),
+      });
+      const code = t.mailer.last(account.email)?.text.match(/^(\d{4})$/m)?.[1];
+      const ok = await t.app.inject({
+        method: "POST",
+        url: "/v1/auth/login/code",
+        headers: browser(),
+        payload: { login: account.username, emailCode: code },
+        remoteAddress: nextIp(),
+      });
+      expect(ok.statusCode).toBe(200);
+    } finally {
+      config.REALM_PASSWORD_SIGN_IN = "on";
+    }
+  });
+
   it("lets the review account sign in with its fixed code, and nobody else", async () => {
     const { account } = await register();
     const other = await register();

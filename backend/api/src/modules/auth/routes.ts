@@ -136,7 +136,16 @@ export const authRoutes =
     app.post(
       "/login",
       { schema: { body: LoginBody, response: { 200: AuthResult } } },
-      async (req, reply) => issue(req, reply, await service.login(req.body, req.client)),
+      async (req, reply) => {
+        if (deps.config.REALM_PASSWORD_SIGN_IN === "off") {
+          throw new AppError(
+            403,
+            "PASSWORD_SIGN_IN_OFF",
+            "Sign in with a code from your email instead of your password.",
+          );
+        }
+        return issue(req, reply, await service.login(req.body, req.client));
+      },
     );
 
     /** One-time code by email instead of a password. Always 202: never says if the account exists. */
