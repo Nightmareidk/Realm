@@ -15,8 +15,17 @@ export const SecondStepCode = z
   .max(20)
   .transform((v) => v.replace(/\s+/g, "").toLowerCase());
 
+/**
+ * The password, or the 4-digit code from `POST /users/@me/confirm-code` (for accounts and screens
+ * without passwords while password sign-in is off). The server refuses a body with neither.
+ */
 export const ConfirmWithPassword = z.object({
-  password: z.string().min(1).max(Limits.password.max),
+  password: z.string().min(1).max(Limits.password.max).optional(),
+  emailCode: z
+    .string()
+    .trim()
+    .regex(/^\d{4}$/, "Enter the 4-digit code")
+    .optional(),
   code: SecondStepCode.optional(),
 });
 export type ConfirmWithPassword = z.infer<typeof ConfirmWithPassword>;

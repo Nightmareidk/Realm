@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { writeFile } from "node:fs/promises";
 import {
   type BackupCodes,
   type ConfirmWithPassword,
@@ -13,7 +14,9 @@ import {
   hmacHex,
   Limits,
   newTotpSecret,
+  randomNumericCode,
   randomToken,
+  safeEqual,
   seal,
   totpUri,
   unseal,
@@ -24,7 +27,13 @@ import type { Deps } from "../../deps";
 import { AppError, badRequest, rateLimited } from "../../lib/errors";
 import { alive } from "../../lib/message-alive";
 import { type ClientContext, revokeAllSessions } from "../../lib/sessions";
-import { deletionScheduledEmail, twoStepChangedEmail } from "../auth/emails";
+import { confirmCodeEmail, deletionScheduledEmail, twoStepChangedEmail } from "../auth/emails";
+
+const CONFIRM_CODE_SECONDS = 10 * 60;
+/** Few wrong tries per code, since 4 digits are quick to guess. */
+const CONFIRM_CODE_TRIES = 3;
+const wrongConfirmCode = () =>
+  new AppError(401, "INVALID_CODE", "That code isn't right or has expired. Ask for a new one.");
 
 const {
   accountIdentityKeys,
@@ -140,19 +149,83 @@ export class AccountService {
     return true;
   }
 
-  /** Password, then the code if two-step is on. Limited, so it can't be used to guess either. */
+  private confirmKey(userId: bigint) {
+    return `confirm-code:${userId}`;
+  }
+
+  private confirmHash(code: string) {
+    return hmacHex(this.deps.config.REALM_SECRET, `confirm:${code.trim()}`);
+  }
+
+  /**
+   * Emails a 4-digit code that confirms a step that can't be undone (deleting the account, taking
+   * a break, turning off two-step sign-in, new backup codes, encrypted-chat changes). Only the
+   * code's HMAC is kept; a new code replaces the old one.
+   */
+  async sendConfirmCode(userId: bigint) {
+    const r = await this.deps.limiter.hit(Limits.confirmCode, userId.toString());
+    if (!r.allowed) throw rateLimited(r.resetSeconds);
+    const u = await this.user(userId);
+    const code = randomNumericCode(4);
+    await this.deps.kv.set(
+      this.confirmKey(userId),
+      JSON.stringify({ h: this.confirmHash(code), n: 0 }),
+      CONFIRM_CODE_SECONDS,
+    );
+    this.mail(confirmCodeEmail({ to: u.email, code, minutes: CONFIRM_CODE_SECONDS / 60 }));
+    // In development only, like the sign-in code: the last code, readable from a file.
+    const file = this.deps.config.REALM_LOGIN_CODE_FILE;
+    if (file && !this.deps.config.isProduction) {
+      await writeFile(file, `${code}\n`).catch((err) =>
+        this.deps.logger.error({ err }, "confirm code file write failed"),
+      );
+    }
+  }
+
+  /** The emailed confirm code: a few tries, then it's gone. Not used up yet when it's right. */
+  private async checkConfirmCode(userId: bigint, code: string) {
+    const key = this.confirmKey(userId);
+    const saved = await this.deps.kv.get(key);
+    const pending = saved ? (JSON.parse(saved) as { h: string; n: number }) : null;
+    if (pending && safeEqual(pending.h, this.confirmHash(code))) return;
+    if (pending) {
+      if (pending.n + 1 >= CONFIRM_CODE_TRIES) await this.deps.kv.del(key);
+      else {
+        await this.deps.kv.set(
+          key,
+          JSON.stringify({ h: pending.h, n: pending.n + 1 }),
+          CONFIRM_CODE_SECONDS,
+        );
+      }
+    }
+    throw wrongConfirmCode();
+  }
+
+  /**
+   * The password or the emailed code, then the app's code if two-step is on. Limited, so it can't
+   * be used to guess any of them. The emailed code works once: it's used up when all is right.
+   */
   async confirm(user: UserRow, body: ConfirmWithPassword, client: ClientContext) {
     const r = await this.deps.limiter.hit(Limits.accountConfirm, user.id.toString());
     if (!r.allowed) throw rateLimited(r.resetSeconds);
-    if (!(await verifyPassword(user.passwordHash, body.password))) {
+    if (body.emailCode !== undefined) {
+      await this.checkConfirmCode(user.id, body.emailCode);
+    } else if (body.password === undefined) {
+      throw badRequest("VALIDATION_FAILED", "Enter the code we emailed you.");
+    } else if (!(await verifyPassword(user.passwordHash, body.password))) {
       throw new AppError(401, "INVALID_CREDENTIALS", "That password isn't right.");
     }
-    if (!user.mfaSecret) return;
-    if (!body.code) {
-      throw new AppError(401, "MFA_REQUIRED", "Enter the code from your authenticator app.");
+    if (user.mfaSecret) {
+      if (!body.code) {
+        throw new AppError(401, "MFA_REQUIRED", "Enter the code from your authenticator app.");
+      }
+      if (!(await this.checkSecondStep(user, body.code, client.ip))) {
+        throw new AppError(401, "INVALID_CODE", "That code isn't right. Try the newest one.");
+      }
     }
-    if (!(await this.checkSecondStep(user, body.code, client.ip))) {
-      throw new AppError(401, "INVALID_CODE", "That code isn't right. Try the newest one.");
+    // Taking it is the lock: two requests with the same code can't both pass.
+    if (body.emailCode !== undefined && !(await this.deps.kv.take(this.confirmKey(user.id)))) {
+      throw wrongConfirmCode();
     }
   }
 
@@ -183,6 +256,11 @@ export class AccountService {
     if (!r.allowed) throw rateLimited(r.resetSeconds);
     const u = await this.user(userId);
     if (u.mfaSecret) throw badRequest("BAD_REQUEST", "Two-step sign-in is already on.");
+    // The review account is shared (the Demo button): one visitor must not lock the others out.
+    const review = (this.deps.config.AIASD_REVIEW_EMAIL ?? "").trim().toLowerCase();
+    if (review && u.email.toLowerCase() === review) {
+      throw new AppError(403, "FORBIDDEN", "The demo account can't use two-step sign-in.");
+    }
     const step = verifyTotp(secret, code);
     if (step === null) {
       throw new AppError(

@@ -35,3 +35,21 @@ export const FIREBASE =
         vapidKey: process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY,
       }
     : null;
+
+/**
+ * The review account the Demo button signs in with, from the build settings VITE_REVIEW_EMAIL and
+ * VITE_REVIEW_CODE (passed on in next.config.ts). Null, and no button, unless both are right.
+ */
+const reviewEmail = (process.env.VITE_REVIEW_EMAIL ?? "").trim();
+const reviewCode = (process.env.VITE_REVIEW_CODE ?? "").trim();
+export const DEMO =
+  reviewEmail.includes("@") && /^\d{4}$/.test(reviewCode)
+    ? { login: reviewEmail, emailCode: reviewCode }
+    : null;
+
+/**
+ * Whether the website shows anything about passwords. "off" hides them everywhere (sign-up,
+ * settings, forgot and reset, help, admin) and uses emailed codes instead; nothing is removed.
+ * Set it to the same value as the server's REALM_PASSWORD_SIGN_IN.
+ */
+export const PASSWORDS_ON = process.env.NEXT_PUBLIC_PASSWORD_SIGN_IN !== "off";

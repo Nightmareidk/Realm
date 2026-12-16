@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { DocPage } from "@/components/doc-page";
+import { PASSWORDS_ON } from "@/lib/public-config";
 
 export const metadata: Metadata = {
   title: "Terms",
@@ -19,8 +20,9 @@ export default function TermsPage() {
     >
       <h2>Who can use Realm</h2>
       <p>
-        You must be 13 or older. One person, one personal account, with a real birthday. Keep your
-        password to yourself; you're responsible for what's done with your account.
+        You must be 13 or older. One person, one personal account, with a real birthday. Keep your{" "}
+        {PASSWORDS_ON ? "password" : "sign-in codes"} to yourself; you're responsible for what's
+        done with your account.
       </p>
 
       <h2>Realm is in beta</h2>

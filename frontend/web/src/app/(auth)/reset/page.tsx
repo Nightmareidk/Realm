@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { pill } from "@/components/pill";
 import { AuthCard, AuthHeader } from "@/features/auth/auth-shell";
 import { ResetForm } from "@/features/auth/password-forms";
+import { PASSWORDS_ON } from "@/lib/public-config";
 
 export const metadata: Metadata = {
   title: "Set a new password",
@@ -13,6 +15,8 @@ export const metadata: Metadata = {
 export default async function ResetPage({ searchParams }: PageProps<"/reset">) {
   const { token } = await searchParams;
   const complete = typeof token === "string" && token.length >= 20;
+  // While passwords are hidden, only a link already asked for in the phone app opens this page.
+  if (!PASSWORDS_ON && !complete) redirect("/login");
   return (
     <>
       <AuthHeader />

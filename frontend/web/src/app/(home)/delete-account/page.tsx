@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { DocPage } from "@/components/doc-page";
+import { PASSWORDS_ON } from "@/lib/public-config";
 
 export const metadata: Metadata = {
   title: "Delete your Realm account",
@@ -31,6 +32,7 @@ export default function DeleteAccountPage() {
         <li>
           Enter your password (and your two-step code, if you use one), type "delete" and tap{" "}
           <strong>Delete my account</strong>.
+          {!PASSWORDS_ON && " No password? Use the website, below."}
         </li>
       </ol>
 
@@ -41,8 +43,9 @@ export default function DeleteAccountPage() {
         </li>
         <li>Go to Settings › Account.</li>
         <li>
-          Under <strong>Delete your account</strong>, enter your password (and your two-step code,
-          if you use one), type "delete" and choose <strong>Delete my account</strong>.
+          Under <strong>Delete your account</strong>,{" "}
+          {PASSWORDS_ON ? "enter your password" : "enter the code we email you"} (and your two-step
+          code, if you use one), type "delete" and choose <strong>Delete my account</strong>.
         </li>
       </ol>
       <p>

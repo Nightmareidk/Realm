@@ -6,6 +6,7 @@ import { ChangePasswordForm, SignOutButton } from "@/features/settings/account-f
 import { DownloadData, LeaveRealm } from "@/features/settings/account-leave";
 import { SettingsPlace, SettingsSection } from "@/features/settings/settings-place";
 import { TwoStepPanel } from "@/features/settings/two-step";
+import { PASSWORDS_ON } from "@/lib/public-config";
 import { getViewer } from "@/lib/viewer";
 
 export const metadata: Metadata = { title: "Account settings" };
@@ -66,13 +67,15 @@ export default async function AccountSettingsPage() {
           Changing your name, username and picture comes with profiles.
         </p>
       </SettingsSection>
-      <SettingsSection id="password" title="Password">
-        <ChangePasswordForm />
-      </SettingsSection>
+      {PASSWORDS_ON && (
+        <SettingsSection id="password" title="Password">
+          <ChangePasswordForm />
+        </SettingsSection>
+      )}
       <SettingsSection
         id="two-step"
         title="Two-step sign-in"
-        lead="A code from an app on your phone, as well as your password."
+        lead={`A code from an app on your phone, as well as ${PASSWORDS_ON ? "your password" : "the one we email you"}.`}
       >
         <TwoStepPanel />
       </SettingsSection>

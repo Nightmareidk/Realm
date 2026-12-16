@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 import { AuthCard, AuthHeader, AuthSwitch } from "@/features/auth/auth-shell";
 import { ForgotForm } from "@/features/auth/password-forms";
+import { PASSWORDS_ON } from "@/lib/public-config";
 
 export const metadata: Metadata = {
   title: "Reset your password",
@@ -10,6 +12,7 @@ export const metadata: Metadata = {
 };
 
 export default function ForgotPage() {
+  if (!PASSWORDS_ON) redirect("/login");
   return (
     <>
       <AuthHeader />

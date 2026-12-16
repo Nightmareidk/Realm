@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { DocPage } from "@/components/doc-page";
+import { PASSWORDS_ON } from "@/lib/public-config";
 
 export const metadata: Metadata = {
   title: "Privacy policy",
@@ -33,10 +34,11 @@ export default function PrivacyPage() {
       <h2>What we collect</h2>
       <ul>
         <li>
-          <strong>Your account:</strong> your email address, a password (stored only as an Argon2id
-          hash, never the password itself), your username and display name, and your birthday. Your
-          birthday is used to check you're 13 or older and to turn on extra protection for people
-          under 18. It's never shown to anyone.
+          <strong>Your account:</strong> your email address, a password{" "}
+          {PASSWORDS_ON ? "" : "if you made one "}(stored only as an Argon2id hash, never the
+          password itself), your username and display name, and your birthday. Your birthday is used
+          to check you're 13 or older and to turn on extra protection for people under 18. It's
+          never shown to anyone.
         </li>
         <li>
           <strong>Your profile, if you add it:</strong> a profile picture, banner, bio, pronouns and

@@ -121,11 +121,15 @@ export class AuthService {
     const kept = await whyReserved(this.deps.db, body.username);
     if (kept) throw conflict("USERNAME_RESERVED", RESERVED_MESSAGE[kept]);
     const email = body.email.toLowerCase();
-    await this.screen(
-      body.password,
-      [body.username, email.split("@")[0] ?? ""],
-      body.allowBreached,
-    );
+    if (body.password !== undefined) {
+      await this.screen(
+        body.password,
+        [body.username, email.split("@")[0] ?? ""],
+        body.allowBreached,
+      );
+    } else if (this.deps.config.REALM_PASSWORD_SIGN_IN !== "off") {
+      throw badRequest("VALIDATION_FAILED", "Choose a password.");
+    }
 
     const existing = await this.deps.db
       .select({ username: users.username, email: users.email })
@@ -139,7 +143,9 @@ export class AuthService {
       throw conflict("USERNAME_TAKEN", "That username is taken");
     }
 
-    const passwordHash = await hashPassword(body.password);
+    // No password given (password sign-in is off): a random one nobody knows. If passwords come
+    // back, "Forgot your password?" sets a real one.
+    const passwordHash = await hashPassword(body.password ?? randomToken());
     const code = randomNumericCode();
     const verifyToken = randomToken();
     const userId = this.deps.ids.next();
@@ -323,13 +329,18 @@ export class AuthService {
 
   /**
    * The review account (AIASD_REVIEW_EMAIL and AIASD_REVIEW_CODE on the server), the same rule as
-   * the course's login: that one address signs in with that fixed 4-digit code. Empty when the
+   * the course's login: that one address signs in with that fixed 4-digit code (or the previous one,
+   * AIASD_REVIEW_CODE_OLD, while an older app build still uses it). Empty when the
    * server doesn't set both, or the code isn't 4 digits.
    */
-  private reviewAccount(): { email: string; code: string } {
-    const email = (this.deps.config.AIASD_REVIEW_EMAIL ?? "").trim().toLowerCase();
-    const code = (this.deps.config.AIASD_REVIEW_CODE ?? "").trim();
-    return email && /^\d{4}$/.test(code) ? { email, code } : { email: "", code: "" };
+  private reviewAccount(): { email: string; codes: string[] } {
+    const { AIASD_REVIEW_EMAIL, AIASD_REVIEW_CODE, AIASD_REVIEW_CODE_OLD } = this.deps.config;
+    const email = (AIASD_REVIEW_EMAIL ?? "").trim().toLowerCase();
+    const code = (AIASD_REVIEW_CODE ?? "").trim();
+    const old = (AIASD_REVIEW_CODE_OLD ?? "").trim();
+    const fourDigits = (c: string) => /^\d{4}$/.test(c);
+    if (!email || !fourDigits(code)) return { email: "", codes: [] };
+    return { email, codes: fourDigits(old) ? [code, old] : [code] };
   }
 
   private isReviewLogin(login: string, code: string): boolean {
@@ -337,10 +348,8 @@ export class AuthService {
     if (!review.email || login !== review.email) return false;
     // Both sides through the same HMAC, so the comparison takes the same time for any guess.
     const secret = this.deps.config.REALM_SECRET;
-    return safeEqual(
-      hmacHex(secret, `review:${String(code).trim()}`),
-      hmacHex(secret, `review:${review.code}`),
-    );
+    const given = hmacHex(secret, `review:${String(code).trim()}`);
+    return review.codes.some((c) => safeEqual(given, hmacHex(secret, `review:${c}`)));
   }
 
   private async finishLogin(user: UserRow, login: string, client: ClientContext) {

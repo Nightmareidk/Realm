@@ -37,6 +37,7 @@ import {
 import { pill, textLink } from "@/components/pill";
 import { ApiError, api } from "@/lib/api";
 import { cx } from "@/lib/cx";
+import { PASSWORDS_ON } from "@/lib/public-config";
 import { waitFor } from "./wait";
 
 /*
@@ -477,7 +478,7 @@ function validate(f: Fields): Errors {
   if (!f.email.trim()) e.email = "Enter your email address.";
   else if (!Email.safeParse(f.email).success)
     e.email = "Enter an email address like name@example.com.";
-  if (!Password.safeParse(f.password).success) {
+  if (PASSWORDS_ON && !Password.safeParse(f.password).success) {
     e.password =
       f.password.length > Limits.password.max
         ? `Keep it to ${Limits.password.max} characters or fewer.`
@@ -580,7 +581,7 @@ function AccountStep({
           displayName: f.displayName.trim(),
           username: f.username,
           email: f.email.trim(),
-          password: f.password,
+          ...(PASSWORDS_ON ? { password: f.password } : {}),
           ...(keepBreached ? { allowBreached: true } : {}),
           birthDate,
           palette,
@@ -669,7 +670,11 @@ function AccountStep({
         />
         <TextField
           label="Email"
-          hint="To sign in and reset your password. Never shown to anyone."
+          hint={
+            PASSWORDS_ON
+              ? "To sign in and reset your password. Never shown to anyone."
+              : "We'll email you a code here each time you sign in. Never shown to anyone."
+          }
           name="email"
           type="email"
           autoComplete="email"
@@ -680,16 +685,18 @@ function AccountStep({
           error={errors.email}
           inputRef={refs.email}
         />
-        <PasswordField
-          label="Password"
-          hint={`At least ${Limits.password.min} characters. A few unrelated words make a strong one.`}
-          name="password"
-          autoComplete="new-password"
-          value={f.password}
-          onChange={(e) => set("password", e.target.value)}
-          error={errors.password}
-          inputRef={refs.password}
-        />
+        {PASSWORDS_ON && (
+          <PasswordField
+            label="Password"
+            hint={`At least ${Limits.password.min} characters. A few unrelated words make a strong one.`}
+            name="password"
+            autoComplete="new-password"
+            value={f.password}
+            onChange={(e) => set("password", e.target.value)}
+            error={errors.password}
+            inputRef={refs.password}
+          />
+        )}
         <FormNotice tone="info">{keepBreached && BREACH_WARNING}</FormNotice>
       </div>
       <p className="mt-7 text-[0.95rem] leading-snug text-fg-soft">

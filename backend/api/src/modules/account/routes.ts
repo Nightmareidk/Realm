@@ -42,6 +42,12 @@ export const accountRoutes =
         account.enableTwoStep(authOf(req).userId, req.body.secret, req.body.code, req.client),
     );
 
+    /** A 4-digit code by email, to confirm one of the steps below instead of the password. */
+    app.post("/@me/confirm-code", { preHandler: requireAuth }, async (req, reply) => {
+      await account.sendConfirmCode(authOf(req).userId);
+      return reply.status(202).send();
+    });
+
     app.post(
       "/@me/two-step/disable",
       { preHandler: requireAuth, schema: { body: ConfirmWithPassword } },

@@ -3,8 +3,9 @@
 import type { AuthResult, BanNotice } from "@realm/contracts";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { FormNotice, focusFirstError, SubmitButton, TextField } from "@/components/form";
-import { textLink } from "@/components/pill";
+import { pill, textLink } from "@/components/pill";
 import { ApiError, api } from "@/lib/api";
+import { DEMO } from "@/lib/public-config";
 import { BanPanel } from "./ban-panel";
 import { waitFor } from "./wait";
 
@@ -14,8 +15,8 @@ type Errors = { login?: string; emailCode?: string; code?: string };
 const RESEND_WAIT = 30;
 
 /**
- * Sign in with a 4-digit code emailed to you: the only way in for now (the password still
- * confirms deleting your account and the like). Two-step sign-in asks for the app's code too.
+ * Sign in with a 4-digit code emailed to you: the only way in for now (passwords are
+ * hidden or not by PASSWORDS_ON). Two-step sign-in asks for the app's code too.
  */
 export function LoginForm({ next }: { next: string }) {
   const [login, setLogin] = useState("");
@@ -26,6 +27,7 @@ export function LoginForm({ next }: { next: string }) {
   const [errors, setErrors] = useState<Errors>({});
   const [notice, setNotice] = useState<ReactNode>("");
   const [pending, setPending] = useState(false);
+  const [demoPending, setDemoPending] = useState(false);
   const [ban, setBan] = useState<BanNotice | null>(null);
   // Two-step sign-in: asked for once the password is right.
   const [askCode, setAskCode] = useState(false);
@@ -47,7 +49,7 @@ export function LoginForm({ next }: { next: string }) {
       loginRef.current?.focus();
       return;
     }
-    if (sending || wait > 0) return;
+    if (sending || demoPending || wait > 0) return;
     setSending(true);
     setErrors({});
     setNotice("");
@@ -64,9 +66,28 @@ export function LoginForm({ next }: { next: string }) {
     }
   };
 
+  /** Demo: signs in with the review account, with no code to type, and opens Home. */
+  const demo = async () => {
+    if (!DEMO || demoPending || pending || sending) return;
+    setDemoPending(true);
+    setErrors({});
+    setNotice("");
+    try {
+      await api<AuthResult>("/auth/login/code", { body: DEMO });
+      window.location.replace("/home");
+    } catch (err) {
+      setDemoPending(false);
+      if (err instanceof ApiError && err.code === "RATE_LIMITED") {
+        setNotice(<>The demo is busy. {waitFor(err.retryAfter)}.</>);
+        return;
+      }
+      setNotice("The demo account isn't available right now. Try again later.");
+    }
+  };
+
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (pending || sending) return;
+    if (pending || sending || demoPending) return;
     if (!codeSent) {
       await sendCode();
       return;
@@ -237,6 +258,16 @@ export function LoginForm({ next }: { next: string }) {
       >
         {codeSent ? "Sign in" : "Email me a code"}
       </SubmitButton>
+      {DEMO && (
+        <button
+          type="button"
+          className={pill("ghost", "lg", "w-full")}
+          aria-disabled={demoPending || undefined}
+          onClick={() => void demo()}
+        >
+          {demoPending ? "Opening the demo" : "Demo"}
+        </button>
+      )}
     </form>
   );
 }

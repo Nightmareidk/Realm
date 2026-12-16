@@ -212,7 +212,7 @@ function TwoStepFirst() {
         Turn on two-step sign-in first
       </h1>
       <p className="mt-2 text-fg-soft">
-        Staff can ban people and see private reports, so a password alone isn't enough. You need an
+        Staff can ban people and see private reports, so signing in alone isn't enough. You need an
         authenticator app on your phone. It takes about two minutes.
       </p>
       <Link href="/settings/account" className={pill("action", "md", "mt-5")}>

@@ -6,6 +6,8 @@ import { type FormEvent, useState } from "react";
 import { FormNotice, PasswordField, SubmitButton, TextField } from "@/components/form";
 import { pill } from "@/components/pill";
 import { ApiError, api } from "@/lib/api";
+import { PASSWORDS_ON } from "@/lib/public-config";
+import { ConfirmCodeField } from "./confirm-code";
 
 /** Download your information: one JSON file with everything Realm keeps about you. */
 export function DownloadData() {
@@ -59,11 +61,13 @@ export function DownloadData() {
 
 /**
  * Take a break (hidden until you sign in again) or delete the account (hidden now, gone after
- * 30 days unless you sign in). Both ask for the password, and the code with two-step on.
+ * 30 days unless you sign in). Both ask for the password (or an
+ * emailed code while passwords are hidden), and the app's code with two-step on.
  */
 export function LeaveRealm({ twoStep }: { twoStep: boolean }) {
   const [mode, setMode] = useState<"break" | "delete" | null>(null);
   const [password, setPassword] = useState("");
+  const [emailCode, setEmailCode] = useState("");
   const [code, setCode] = useState("");
   const [sure, setSure] = useState("");
   const [notice, setNotice] = useState("");
@@ -72,6 +76,10 @@ export function LeaveRealm({ twoStep }: { twoStep: boolean }) {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (pending || !mode) return;
+    if (!PASSWORDS_ON && !/^\d{4}$/.test(emailCode)) {
+      setNotice("Enter the 4-digit code from your email.");
+      return;
+    }
     if (mode === "delete" && sure.trim().toLowerCase() !== "delete") {
       setNotice('Type "delete" to confirm.');
       return;
@@ -79,7 +87,10 @@ export function LeaveRealm({ twoStep }: { twoStep: boolean }) {
     setPending(true);
     setNotice("");
     try {
-      const body = { password, code: code.trim() || undefined };
+      const body = {
+        ...(PASSWORDS_ON ? { password } : { emailCode }),
+        code: code.trim() || undefined,
+      };
       if (mode === "break") {
         await api("/users/@me/deactivate", { body });
         window.location.replace("/?left=break");
@@ -138,13 +149,17 @@ export function LeaveRealm({ twoStep }: { twoStep: boolean }) {
         {mode === "break" ? "Take a break" : `Delete your account in ${DELETION_GRACE_DAYS} days`}
       </p>
       <FormNotice>{notice}</FormNotice>
-      <PasswordField
-        label="Password"
-        name="password"
-        autoComplete="current-password"
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-      />
+      {PASSWORDS_ON ? (
+        <PasswordField
+          label="Password"
+          name="password"
+          autoComplete="current-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+      ) : (
+        <ConfirmCodeField value={emailCode} onChange={setEmailCode} />
+      )}
       {twoStep && (
         <TextField
           label="Code from your authenticator app"

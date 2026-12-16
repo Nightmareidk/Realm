@@ -138,3 +138,20 @@ export function signInCodeEmail(opts: { to: string; code: string; minutes: numbe
       "You got this because someone asked to sign in to this Realm account. If it wasn't you, you can ignore it: nobody can sign in without the code.",
   });
 }
+
+export function confirmCodeEmail(opts: { to: string; code: string; minutes: number }): Mail {
+  return brandedMail(opts.to, `${opts.code} is your Realm confirmation code`, {
+    preheader: `Use it to confirm a change to your account. It works for ${opts.minutes} minutes.`,
+    heading: "Confirm it's you",
+    intro: [
+      "You're about to change something important on your Realm account, like deleting it or turning off two-step sign-in. Enter this code to confirm.",
+    ],
+    code: opts.code,
+    outro: [
+      `It works once, for ${opts.minutes} minutes.`,
+      "Didn't ask for this? Someone may be signed in to your account: check where you're signed in and sign out what you don't know.",
+    ],
+    button: { label: "Check where I'm signed in", href: "/settings/devices", last: true },
+    reason: "You got this because someone asked to confirm a change on this Realm account.",
+  });
+}

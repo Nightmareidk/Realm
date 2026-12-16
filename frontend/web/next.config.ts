@@ -73,6 +73,12 @@ const CSP = [
 ].join("; ");
 
 const nextConfig: NextConfig = {
+  // The review account of the Demo button on the login page. Set only in the build's settings;
+  // without both, there is no button.
+  env: {
+    VITE_REVIEW_EMAIL: process.env.VITE_REVIEW_EMAIL ?? "",
+    VITE_REVIEW_CODE: process.env.VITE_REVIEW_CODE ?? "",
+  },
   reactCompiler: true,
   allowedDevOrigins: LAN_HOSTS,
   poweredByHeader: false,

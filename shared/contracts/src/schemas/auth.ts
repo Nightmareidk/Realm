@@ -47,7 +47,8 @@ export const RegisterBody = z
     email: Email,
     username: Username,
     displayName: DisplayName,
-    password: Password,
+    /** May be left out only while password sign-in is off (REALM_PASSWORD_SIGN_IN). */
+    password: Password.optional(),
     /** Keep a password found in data breaches after the PASSWORD_BREACHED warning. */
     allowBreached: z.boolean().optional(),
     birthDate: BirthDate,

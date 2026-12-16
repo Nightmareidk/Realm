@@ -309,6 +309,43 @@ describe("login & sessions", () => {
     }
   });
 
+  it("without passwords: signs up with none, and confirms deleting with an emailed code", async () => {
+    const config = t.deps.config as { REALM_PASSWORD_SIGN_IN: "on" | "off" };
+    const { password: _, ...body } = newAccount();
+    const signUp = () =>
+      t.app.inject({
+        method: "POST",
+        url: "/v1/auth/register",
+        headers: browser(),
+        payload: body,
+        remoteAddress: nextIp(),
+      });
+    // With passwords on, one is still needed.
+    expect((await signUp()).statusCode).toBe(400);
+    try {
+      config.REALM_PASSWORD_SIGN_IN = "off";
+      const made = await signUp();
+      expect(made.statusCode).toBe(201);
+      const cookie = sessionCookie(made);
+      const post = (url: string, payload?: object) =>
+        t.app.inject({
+          method: "POST",
+          url: `/v1/users/@me/${url}`,
+          headers: browser(cookie),
+          ...(payload ? { payload } : {}),
+        });
+      expect((await post("delete", {})).statusCode).toBe(400);
+      expect((await post("delete", { emailCode: "0000" })).statusCode).toBe(401);
+      expect((await post("confirm-code")).statusCode).toBe(202);
+      const code = t.mailer.last(body.email)?.subject.match(/\d{4}/)?.[0] as string;
+      const wrong = code === "0000" ? "1111" : "0000";
+      expect((await post("delete", { emailCode: wrong })).statusCode).toBe(401);
+      expect((await post("delete", { emailCode: code })).statusCode).toBe(200);
+    } finally {
+      config.REALM_PASSWORD_SIGN_IN = "on";
+    }
+  });
+
   it("lets the review account sign in with its fixed code, and nobody else", async () => {
     const { account } = await register();
     const other = await register();
@@ -346,12 +383,21 @@ describe("login & sessions", () => {
       expect(ok.json().user.username).toBe(account.username);
       expect((await withCode(account.email, "2468")).statusCode).toBe(200); // works again
 
+      // The previous code keeps working next to the new one, for this account only, until it's unset.
+      config.AIASD_REVIEW_CODE_OLD = "8642";
+      expect((await withCode(account.email, "8642")).statusCode).toBe(200);
+      expect((await withCode(account.email, "2468")).statusCode).toBe(200);
+      expect((await withCode(other.account.email, "8642")).statusCode).toBe(401);
+      config.AIASD_REVIEW_CODE_OLD = undefined;
+      expect((await withCode(account.email, "8642")).statusCode).toBe(401);
+
       // A code that isn't 4 digits turns the review account off.
       config.AIASD_REVIEW_CODE = "24680";
       expect((await withCode(account.email, "24680")).statusCode).not.toBe(200);
     } finally {
       config.AIASD_REVIEW_EMAIL = undefined;
       config.AIASD_REVIEW_CODE = undefined;
+      config.AIASD_REVIEW_CODE_OLD = undefined;
     }
   });
 

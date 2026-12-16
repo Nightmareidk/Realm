@@ -14,6 +14,7 @@ import { pill, textLink } from "@/components/pill";
 import { Avatar } from "@/features/spaces/person";
 import { api } from "@/lib/api";
 import { cx } from "@/lib/cx";
+import { PASSWORDS_ON } from "@/lib/public-config";
 import {
   type Ask,
   AskDialog,
@@ -394,7 +395,7 @@ function Detail({
           )}
 
           <Group title="Help them sign in">
-            {u.status === "active" && (
+            {PASSWORDS_ON && u.status === "active" && (
               <Do
                 label="Send a password reset"
                 line="A link goes to their email. You don't see it"

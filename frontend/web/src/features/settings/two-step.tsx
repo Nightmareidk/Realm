@@ -7,6 +7,8 @@ import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react
 import { FormNotice, PasswordField, SubmitButton, TextField } from "@/components/form";
 import { pill } from "@/components/pill";
 import { ApiError, api } from "@/lib/api";
+import { PASSWORDS_ON } from "@/lib/public-config";
+import { ConfirmCodeField } from "./confirm-code";
 
 const say = (err: unknown) =>
   err instanceof ApiError ? err.message : "Something went wrong. Try again.";
@@ -75,27 +77,35 @@ function CodesCard({ codes, onDone }: { codes: string[]; onDone: () => void }) {
   );
 }
 
-/** Password, and the app's code: what turning things off asks for. */
+/** Password (or an emailed code while passwords are hidden), and the app's code: what turning things off asks for. */
 function ConfirmFields({
   password,
   setPassword,
+  emailCode,
+  setEmailCode,
   code,
   setCode,
 }: {
   password: string;
   setPassword: (v: string) => void;
+  emailCode: string;
+  setEmailCode: (v: string) => void;
   code: string;
   setCode: (v: string) => void;
 }) {
   return (
     <>
-      <PasswordField
-        label="Password"
-        name="password"
-        autoComplete="current-password"
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-      />
+      {PASSWORDS_ON ? (
+        <PasswordField
+          label="Password"
+          name="password"
+          autoComplete="current-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+      ) : (
+        <ConfirmCodeField value={emailCode} onChange={setEmailCode} />
+      )}
       <TextField
         label="Code from your app, or a backup code"
         name="code"
@@ -121,6 +131,7 @@ export function TwoStepPanel() {
   const [mode, setMode] = useState<"idle" | "off" | "new-codes">("idle");
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
+  const [emailCode, setEmailCode] = useState("");
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
 
@@ -170,7 +181,10 @@ export function TwoStepPanel() {
     setPending(true);
     setNotice("");
     try {
-      const body = { password, code: code.trim() || undefined };
+      const body = {
+        ...(PASSWORDS_ON ? { password } : { emailCode }),
+        code: code.trim() || undefined,
+      };
       if (mode === "off") {
         await api("/users/@me/two-step/disable", { body });
       } else {
@@ -178,6 +192,7 @@ export function TwoStepPanel() {
       }
       setMode("idle");
       setPassword("");
+      setEmailCode("");
       setCode("");
       void load();
     } catch (err) {
@@ -246,7 +261,9 @@ export function TwoStepPanel() {
       <div className="space-y-4">
         <FormNotice>{notice}</FormNotice>
         <p className="max-w-[34rem] text-fg-soft">
-          Even if someone learns your password, they can't sign in without your phone.
+          {PASSWORDS_ON
+            ? "Even if someone learns your password, they can't sign in without your phone."
+            : "Even if someone gets into your email, they can't sign in without your phone."}
         </p>
         <button type="button" className={pill("action", "md")} onClick={() => void begin()}>
           <ShieldCheck aria-hidden="true" size={20} />
@@ -281,6 +298,8 @@ export function TwoStepPanel() {
           <ConfirmFields
             password={password}
             setPassword={setPassword}
+            emailCode={emailCode}
+            setEmailCode={setEmailCode}
             code={code}
             setCode={setCode}
           />

@@ -53,6 +53,11 @@ const Env = z.object({
   AIASD_REVIEW_EMAIL: z.string().optional(),
   AIASD_REVIEW_CODE: z.string().optional(),
   /**
+   * The review account's previous code, still accepted while an app build that was made with it is
+   * in the store. Remove it from the server once the next build is live.
+   */
+  AIASD_REVIEW_CODE_OLD: z.string().optional(),
+  /**
    * The AI message helper (Groq, https://groq.com): writes a message from what the user asks.
    * Unset: the helper answers "not available". The key stays on the server, never in the app.
    */
