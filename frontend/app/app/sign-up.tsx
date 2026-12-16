@@ -2,6 +2,7 @@ import { BREACH_WARNING, Limits, Username } from "@realm/contracts";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { Linking, StyleSheet, Text, type TextInput, View } from "react-native";
+import { PASSWORDS_ON } from "@/passwords";
 import { FormScreen } from "@/screen";
 import { ApiError, api, waitFor, webOrigin } from "@/server";
 import { useSession } from "@/session";
@@ -222,7 +223,7 @@ function Account({
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) {
       e.email = "Enter an email address like name@example.com.";
     }
-    if (f.password.length < Limits.password.min) {
+    if (PASSWORDS_ON && f.password.length < Limits.password.min) {
       e.password = `Use at least ${Limits.password.min} characters.`;
     }
     return e;
@@ -240,7 +241,7 @@ function Account({
         displayName: f.displayName.trim(),
         username: f.username.trim().toLowerCase(),
         email: f.email.trim(),
-        password: f.password,
+        ...(PASSWORDS_ON ? { password: f.password } : {}),
         ...(keepBreached ? { allowBreached: true } : {}),
         birthDate,
         palette,
@@ -321,7 +322,11 @@ function Account({
         <Field
           ref={refs.email}
           label="Email"
-          hint="To sign in and reset your password. Never shown to anyone."
+          hint={
+            PASSWORDS_ON
+              ? "To sign in and reset your password. Never shown to anyone."
+              : "We send your sign-in codes here, so check it's right. Never shown to anyone."
+          }
           value={f.email}
           onChangeText={set("email")}
           error={errors.email}
@@ -330,23 +335,25 @@ function Account({
           autoCorrect={false}
           autoComplete="email"
           textContentType="emailAddress"
-          returnKeyType="next"
-          onSubmitEditing={() => refs.password.current?.focus()}
+          returnKeyType={PASSWORDS_ON ? "next" : "go"}
+          onSubmitEditing={() => (PASSWORDS_ON ? refs.password.current?.focus() : void submit())}
         />
-        <Field
-          ref={refs.password}
-          label="Password"
-          hint={`At least ${Limits.password.min} characters. A few unrelated words make a strong one.`}
-          value={f.password}
-          onChangeText={set("password")}
-          error={errors.password}
-          secret
-          autoCapitalize="none"
-          autoComplete="new-password"
-          textContentType="newPassword"
-          returnKeyType="go"
-          onSubmitEditing={submit}
-        />
+        {PASSWORDS_ON ? (
+          <Field
+            ref={refs.password}
+            label="Password"
+            hint={`At least ${Limits.password.min} characters. A few unrelated words make a strong one.`}
+            value={f.password}
+            onChangeText={set("password")}
+            error={errors.password}
+            secret
+            autoCapitalize="none"
+            autoComplete="new-password"
+            textContentType="newPassword"
+            returnKeyType="go"
+            onSubmitEditing={submit}
+          />
+        ) : null}
         {keepBreached ? <Notice tone="info">{BREACH_WARNING}</Notice> : null}
         {web ? (
           <View style={s.terms}>

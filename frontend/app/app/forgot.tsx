@@ -1,6 +1,7 @@
-import { useRouter } from "expo-router";
+import { Redirect, useRouter } from "expo-router";
 import { useRef, useState } from "react";
 import { StyleSheet, type TextInput, View } from "react-native";
+import { PASSWORDS_ON } from "@/passwords";
 import { FormScreen } from "@/screen";
 import { ApiError, api } from "@/server";
 import { type NativeTheme, useStyles } from "@/theme";
@@ -12,7 +13,11 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  * Forgot your password: send a reset link to the account's email. It always says the same thing,
  * whether or not the email has an account, so nobody can use it to check who's on Realm.
  */
-export default function Forgot() {
+export default function ForgotScreen() {
+  return PASSWORDS_ON ? <Forgot /> : <Redirect href="/sign-in" />;
+}
+
+function Forgot() {
   const s = useStyles(make);
   const router = useRouter();
   const [email, setEmail] = useState("");

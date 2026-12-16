@@ -1,4 +1,4 @@
-import type { Message, UserSettings, UserSummary } from "@realm/contracts";
+import type { ConfirmWithPassword, Message, UserSettings, UserSummary } from "@realm/contracts";
 import {
   type ChatMessage,
   type ChatState,
@@ -136,10 +136,10 @@ export function startE2ee(userId: string): Promise<void> {
 
 /**
  * Sets this phone up for encrypted chats when the account was set up on another one that's gone.
- * Takes the password (and the two-step code, when that's on). Messages saved on the other phone
+ * Takes the password or the emailed code (and the two-step code, when that's on). Messages saved on the other phone
  * can't come along: they were only ever there.
  */
-export async function takeOverE2ee(confirm: { password: string; code?: string }): Promise<void> {
+export async function takeOverE2ee(confirm: ConfirmWithPassword): Promise<void> {
   const { userId } = snap;
   if (!userId) throw new Error("not signed in");
   if (snap.status === "unavailable") {

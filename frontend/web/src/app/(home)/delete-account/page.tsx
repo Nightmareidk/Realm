@@ -30,9 +30,10 @@ export default function DeleteAccountPage() {
           <strong>Delete account</strong>.
         </li>
         <li>
-          Enter your password (and your two-step code, if you use one), type "delete" and tap{" "}
-          <strong>Delete my account</strong>.
-          {!PASSWORDS_ON && " No password? Use the website, below."}
+          {PASSWORDS_ON ? "Enter your password" : "Enter the code we email you"} (and your two-step
+          code, if you use one), type "delete" and tap <strong>Delete my account</strong>.
+          {!PASSWORDS_ON &&
+            " Does your app ask for a password you don't have? Update the app, or use the website, below."}
         </li>
       </ol>
 

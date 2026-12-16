@@ -4,8 +4,10 @@ import * as Linking from "expo-linking";
 import { useState } from "react";
 import { KeyboardAvoidingView, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ConfirmCodeField } from "@/confirm-code";
 import { useApi } from "@/data";
 import { Icon } from "@/icon";
+import { confirmProblem, confirmWith, PASSWORDS_ON } from "@/passwords";
 import { ApiError, api } from "@/server";
 import { useSession } from "@/session";
 import { AppScreen, Loading, TopBar } from "@/social/screen";
@@ -16,8 +18,9 @@ const say = (err: unknown) =>
   err instanceof ApiError ? err.message : "Something went wrong. Try again.";
 
 /**
- * Two-step sign-in: after the password, a 6-digit code from an authenticator app. On a phone the
- * app is usually on the same phone, so the key opens it directly (or is copied to paste in).
+ * Two-step sign-in: after the password or the emailed code, a 6-digit code from an authenticator
+ * app. On a phone the app is usually on the same phone, so the key opens it directly (or is
+ * copied to paste in).
  */
 export default function TwoStep() {
   const { t } = useTheme();
@@ -30,6 +33,7 @@ export default function TwoStep() {
   const [mode, setMode] = useState<"idle" | "off" | "new-codes">("idle");
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
+  const [emailCode, setEmailCode] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
@@ -64,14 +68,20 @@ export default function TwoStep() {
 
   async function confirm() {
     if (pending) return;
+    const missing = confirmProblem(password, emailCode);
+    if (missing) {
+      setNotice(missing);
+      return;
+    }
     setPending(true);
     setNotice(null);
     try {
-      const body = { password, code: code.trim() || undefined };
+      const body = { ...confirmWith(password, emailCode), code: code.trim() || undefined };
       if (mode === "off") await api("/users/@me/two-step/disable", { body });
       else setCodes((await api<BackupCodes>("/users/@me/two-step/backup-codes", { body })).codes);
       setMode("idle");
       setPassword("");
+      setEmailCode("");
       setCode("");
       status.reload();
       void refreshUser();
@@ -160,7 +170,8 @@ export default function TwoStep() {
           <Icon name="ShieldCheck" size={30} color={t.colors.text} />
         </View>
         <Text style={s.lead}>
-          Even if someone learns your password, they can't sign in without your phone.
+          Even if someone {PASSWORDS_ON ? "learns your password" : "gets into your email"}, they
+          can't sign in without your phone.
         </Text>
         <View style={s.foot}>
           <Pill label="Set up two-step sign-in" onPress={begin} />
@@ -185,14 +196,18 @@ export default function TwoStep() {
         ) : (
           <View style={s.form}>
             {notice ? <Notice>{notice}</Notice> : null}
-            <Field
-              label="Password"
-              value={password}
-              onChangeText={setPassword}
-              secret
-              autoCapitalize="none"
-              autoComplete="current-password"
-            />
+            {PASSWORDS_ON ? (
+              <Field
+                label="Password"
+                value={password}
+                onChangeText={setPassword}
+                secret
+                autoCapitalize="none"
+                autoComplete="current-password"
+              />
+            ) : (
+              <ConfirmCodeField value={emailCode} onChange={setEmailCode} />
+            )}
             <Field
               label="Code from your app, or a backup code"
               value={code}

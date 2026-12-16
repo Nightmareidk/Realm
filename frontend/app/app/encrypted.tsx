@@ -2,8 +2,10 @@ import { useRouter } from "expo-router";
 import { useState } from "react";
 import { KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ConfirmCodeField } from "@/confirm-code";
 import { takeOverE2ee, useE2eeStatus } from "@/e2ee";
 import { Icon } from "@/icon";
+import { confirmProblem, confirmWith, PASSWORDS_ON } from "@/passwords";
 import { ApiError } from "@/server";
 import { useSession } from "@/session";
 import { AppScreen, TopBar } from "@/social/screen";
@@ -24,7 +26,7 @@ const FACTS = [
 
 /**
  * Encrypted chats on a new phone (or after installing Realm again). The keys live on one phone
- * and nowhere else, so a new one makes new keys, which takes the password.
+ * and nowhere else, so a new one makes new keys, confirmed with the password or an emailed code.
  */
 export default function EncryptedOnThisPhone() {
   const { t } = useTheme();
@@ -35,6 +37,7 @@ export default function EncryptedOnThisPhone() {
   const status = useE2eeStatus();
   const twoStep = session.status === "signedIn" && session.user.twoStep;
   const [password, setPassword] = useState("");
+  const [emailCode, setEmailCode] = useState("");
   const [code, setCode] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -43,14 +46,18 @@ export default function EncryptedOnThisPhone() {
 
   async function submit() {
     if (pending) return;
-    if (!password) {
-      setNotice("Type your password first.");
+    const missing = confirmProblem(password, emailCode);
+    if (missing) {
+      setNotice(missing);
       return;
     }
     setPending(true);
     setNotice(null);
     try {
-      await takeOverE2ee({ password, code: code.trim() || undefined });
+      await takeOverE2ee({
+        ...confirmWith(password, emailCode),
+        code: code.trim() || undefined,
+      });
       close();
     } catch (err) {
       setNotice(
@@ -91,14 +98,18 @@ export default function EncryptedOnThisPhone() {
                 ))}
               </View>
               {notice ? <Notice>{notice}</Notice> : null}
-              <Field
-                label="Password"
-                value={password}
-                onChangeText={setPassword}
-                secret
-                autoCapitalize="none"
-                autoComplete="current-password"
-              />
+              {PASSWORDS_ON ? (
+                <Field
+                  label="Password"
+                  value={password}
+                  onChangeText={setPassword}
+                  secret
+                  autoCapitalize="none"
+                  autoComplete="current-password"
+                />
+              ) : (
+                <ConfirmCodeField value={emailCode} onChange={setEmailCode} />
+              )}
               {twoStep ? (
                 <Field
                   label="Code from your authenticator app"

@@ -11,6 +11,8 @@ interface Entry {
   keys: string[];
   answer: string;
   link?: HelpLink;
+  /** Said instead while password sign-in is off (REALM_PASSWORD_SIGN_IN). */
+  noPasswords?: { answer: string; link?: HelpLink };
   /** What to ask next. */
   next?: string[];
 }
@@ -99,6 +101,10 @@ const ENTRIES: Entry[] = [
     answer:
       "To change it, go to Settings, then Password. If you forgot it, press Forgot password on the sign-in page and we'll email you a link.",
     link: link("Change password", "/settings/account#password", "/change-password"),
+    noPasswords: {
+      answer:
+        "You don't need a password on Realm. To sign in, enter your email or username and we'll email you a 4-digit code. It works once, for 10 minutes.",
+    },
     next: ["How do I turn on two-step sign-in?"],
   },
   {
@@ -115,6 +121,11 @@ const ENTRIES: Entry[] = [
     answer:
       "Two-step sign-in asks for a code from an authenticator app as well as your password. Turn it on in Settings, under Security. You can also see where you're signed in and sign a device out.",
     link: link("Two-step sign-in", "/settings/account#two-step", "/two-step"),
+    noPasswords: {
+      answer:
+        "Two-step sign-in asks for a code from an authenticator app as well as the one we email you. Turn it on in Settings, under Security. You can also see where you're signed in and sign a device out.",
+      link: link("Two-step sign-in", "/settings/account#two-step", "/two-step"),
+    },
   },
   {
     keys: [
@@ -312,7 +323,7 @@ export function normalise(text: string): string {
 }
 
 /** The best answer: the entry whose words match most (phrases beat single words). */
-export function answer(question: string): HelpAnswer {
+export function answer(question: string, passwords = true): HelpAnswer {
   const q = ` ${normalise(question)} `;
   if (q.trim().length === 0) return FALLBACK;
   let best: Entry | null = null;
@@ -329,9 +340,10 @@ export function answer(question: string): HelpAnswer {
     }
   }
   if (!best) return FALLBACK;
+  const said = (!passwords && best.noPasswords) || best;
   return {
-    answer: best.answer,
-    link: best.link ?? null,
+    answer: said.answer,
+    link: said.link ?? null,
     suggestions: (best.next ?? []).slice(0, 4),
   };
 }

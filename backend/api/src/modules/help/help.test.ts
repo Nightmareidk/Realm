@@ -40,6 +40,14 @@ describe("Ask Realm's answers", () => {
     expect(about("how 2 delete account")).toContain("30 days");
   });
 
+  it("doesn't send people to a password that isn't offered", () => {
+    for (const q of ["forgot my password", "How do I turn on two-step sign-in?"]) {
+      const a = answer(q, false);
+      expect(a.answer).not.toMatch(/your password|Forgot password/);
+      expect(a.link?.app ?? "").not.toBe("/change-password");
+    }
+  });
+
   it("never claims messages are end-to-end encrypted", () => {
     expect(about("is chat end to end encrypted")).not.toMatch(/are end-to-end encrypted\b/);
   });

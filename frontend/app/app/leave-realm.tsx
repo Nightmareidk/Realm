@@ -3,6 +3,8 @@ import { useRouter } from "expo-router";
 import { useState } from "react";
 import { KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ConfirmCodeField } from "@/confirm-code";
+import { confirmProblem, confirmWith, PASSWORDS_ON } from "@/passwords";
 import { ApiError, api } from "@/server";
 import { useSession } from "@/session";
 import { AppScreen, TopBar } from "@/social/screen";
@@ -22,6 +24,7 @@ export default function LeaveRealm() {
   const twoStep = session.status === "signedIn" && session.user.twoStep;
   const [mode, setMode] = useState<"break" | "delete" | null>(null);
   const [password, setPassword] = useState("");
+  const [emailCode, setEmailCode] = useState("");
   const [code, setCode] = useState("");
   const [sure, setSure] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
@@ -33,10 +36,15 @@ export default function LeaveRealm() {
       setNotice('Type "delete" to confirm.');
       return;
     }
+    const missing = confirmProblem(password, emailCode);
+    if (missing) {
+      setNotice(missing);
+      return;
+    }
     setPending(true);
     setNotice(null);
     try {
-      const body = { password, code: code.trim() || undefined };
+      const body = { ...confirmWith(password, emailCode), code: code.trim() || undefined };
       await api(mode === "break" ? "/users/@me/deactivate" : "/users/@me/delete", { body });
       // The server already signed every device out; this forgets the token here too.
       await signOut().catch(() => {});
@@ -98,14 +106,18 @@ export default function LeaveRealm() {
                   : `Delete your account in ${DELETION_GRACE_DAYS} days`}
               </Text>
               {notice ? <Notice>{notice}</Notice> : null}
-              <Field
-                label="Password"
-                value={password}
-                onChangeText={setPassword}
-                secret
-                autoCapitalize="none"
-                autoComplete="current-password"
-              />
+              {PASSWORDS_ON ? (
+                <Field
+                  label="Password"
+                  value={password}
+                  onChangeText={setPassword}
+                  secret
+                  autoCapitalize="none"
+                  autoComplete="current-password"
+                />
+              ) : (
+                <ConfirmCodeField value={emailCode} onChange={setEmailCode} />
+              )}
               {twoStep ? (
                 <Field
                   label="Code from your authenticator app"

@@ -8,6 +8,7 @@ import { alert } from "@/alert";
 import { useApi } from "@/data";
 import { Icon } from "@/icon";
 import type { IconName } from "@/icon-paths";
+import { PASSWORDS_ON } from "@/passwords";
 import { ApiError, api, webOrigin } from "@/server";
 import { useSession } from "@/session";
 import { AppScreen, Loading, TopBar } from "@/social/screen";
@@ -243,12 +244,14 @@ export default function Settings() {
           warn={!me?.emailVerified}
           onPress={() => router.push("/verify-email")}
         />
-        <NavRow
-          icon="Password"
-          title="Password"
-          line="Change it, and sign out your other devices"
-          onPress={() => router.push("/change-password")}
-        />
+        {PASSWORDS_ON ? (
+          <NavRow
+            icon="Password"
+            title="Password"
+            line="Change it, and sign out your other devices"
+            onPress={() => router.push("/change-password")}
+          />
+        ) : null}
         <NavRow
           icon="DeviceMobile"
           title="Where you're signed in"
@@ -258,7 +261,11 @@ export default function Settings() {
         <NavRow
           icon="ShieldCheck"
           title="Two-step sign-in"
-          line={me?.twoStep ? "On" : "A code from an app, as well as your password"}
+          line={
+            me?.twoStep
+              ? "On"
+              : `A code from an app, as well as ${PASSWORDS_ON ? "your password" : "the one we email you"}`
+          }
           onPress={() => router.push("/two-step")}
         />
         <NavRow

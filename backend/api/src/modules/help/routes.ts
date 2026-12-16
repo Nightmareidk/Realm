@@ -33,7 +33,7 @@ export const helpRoutes =
       },
       async (req) => {
         await enforceLimit(deps, Limits.helpAsk, authOf(req).userId.toString());
-        return answer(req.body.question);
+        return answer(req.body.question, deps.config.REALM_PASSWORD_SIGN_IN !== "off");
       },
     );
   };

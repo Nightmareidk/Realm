@@ -1,5 +1,5 @@
 import { BREACH_WARNING, Limits } from "@realm/contracts";
-import { useRouter } from "expo-router";
+import { Redirect, useRouter } from "expo-router";
 import { useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
@@ -12,13 +12,19 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon } from "@/icon";
 import { leave } from "@/leave";
+import { PASSWORDS_ON } from "@/passwords";
 import { ApiError, api } from "@/server";
 import { AppScreen, TopBar } from "@/social/screen";
 import { type NativeTheme, useStyles, useTheme } from "@/theme";
 import { Field, Notice, Pill } from "@/ui";
 
 /** Change your password. Every other device is signed out, so a lost phone loses its way in. */
-export default function ChangePassword() {
+export default function ChangePasswordScreen() {
+  // Nothing to change while passwords are off, even from an old link.
+  return PASSWORDS_ON ? <ChangePassword /> : <Redirect href="/settings" />;
+}
+
+function ChangePassword() {
   const { t } = useTheme();
   const s = useStyles(make);
   const router = useRouter();

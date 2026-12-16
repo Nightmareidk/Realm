@@ -22,6 +22,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.1.7",
+    date: "2026-12-16",
+    title: "No passwords in the app",
+    highlights: [
+      "New accounts don't need a password. You sign in with a code we email you.",
+      "Big steps, like deleting your account, are confirmed with an emailed code too.",
+    ],
+    sections: [
+      {
+        heading: "Signing in and your account",
+        items: [
+          "Signing up in the app no longer asks for a password.",
+          "Deleting your account, taking a break, turning off two-step sign-in and setting up a new phone for encrypted chats are confirmed with a 4-digit code sent to your email.",
+        ],
+      },
+    ],
+  },
+  {
     version: "0.1.6",
     date: "2026-12-12",
     title: "Realm Helper, a new icon and sign-in by email code",

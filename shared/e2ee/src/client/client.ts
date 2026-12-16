@@ -417,7 +417,11 @@ export class E2eeClient {
    * installed again). It makes a new account key, which takes the password, so every other device
    * stops being able to read new messages and contacts are told the security code changed.
    */
-  takeOver(confirm: { password: string; code?: string }): Promise<DeviceState> {
+  takeOver(confirm: {
+    password?: string;
+    emailCode?: string;
+    code?: string;
+  }): Promise<DeviceState> {
     return this.serial(async () => {
       if (this.state !== "needs-approval") return this.state ?? "unavailable";
       const { publicKey } = await this.engine.createAccountIdentity();

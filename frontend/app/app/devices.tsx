@@ -3,12 +3,16 @@ import { FlatList, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useApi } from "@/data";
 import { Icon } from "@/icon";
+import { PASSWORDS_ON } from "@/passwords";
 import { ApiError, api } from "@/server";
 import { useSheet } from "@/sheet";
 import { AppScreen, Loading, Problem, TopBar } from "@/social/screen";
 import { agoLong } from "@/social/time";
 import { type NativeTheme, useStyles, useTheme } from "@/theme";
 import { Pill } from "@/ui";
+
+/** What someone holding a signed-out phone would need. */
+const WAY_IN = PASSWORDS_ON ? "your password" : "a code from your email";
 
 const APP_PLATFORMS = new Set(["ios", "android"]);
 
@@ -35,7 +39,7 @@ export default function Devices() {
   function signOut(x: SessionInfo) {
     sheet({
       title: `Sign out ${x.deviceName}?`,
-      line: "Whoever has it will need your password to get back in.",
+      line: `Whoever has it will need ${WAY_IN} to get back in.`,
       actions: [
         {
           label: "Sign it out",
@@ -57,7 +61,7 @@ export default function Devices() {
   function signOutOthers() {
     sheet({
       title: "Sign out everywhere else?",
-      line: `${others.length === 1 ? "1 other device" : `${others.length} other devices`} will need your password to get back in. This phone stays signed in.`,
+      line: `${others.length === 1 ? "1 other device" : `${others.length} other devices`} will need ${WAY_IN} to get back in. This phone stays signed in.`,
       actions: [
         {
           label: "Sign them out",
@@ -89,7 +93,10 @@ export default function Devices() {
           keyExtractor={(x) => x.id}
           contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
           ListHeaderComponent={
-            <Text style={s.lead}>Don't recognise one? Sign it out, then change your password.</Text>
+            <Text style={s.lead}>
+              Don't recognise one? Sign it out, then{" "}
+              {PASSWORDS_ON ? "change your password" : "check your email account is safe"}.
+            </Text>
           }
           renderItem={({ item }) => (
             <View style={s.row}>
