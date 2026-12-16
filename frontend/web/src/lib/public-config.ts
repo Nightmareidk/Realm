@@ -37,11 +37,11 @@ export const FIREBASE =
     : null;
 
 /**
- * The review account the Demo button signs in with, from the build settings VITE_REVIEW_EMAIL and
- * VITE_REVIEW_CODE (passed on in next.config.ts). Null, and no button, unless both are right.
+ * The review account the Demo button signs in with, from the build settings NEXT_PUBLIC_REVIEW_EMAIL and
+ * NEXT_PUBLIC_REVIEW_CODE (set on the server). Null, and no button, unless both are right.
  */
-const reviewEmail = (process.env.VITE_REVIEW_EMAIL ?? "").trim();
-const reviewCode = (process.env.VITE_REVIEW_CODE ?? "").trim();
+const reviewEmail = (process.env.NEXT_PUBLIC_REVIEW_EMAIL ?? "").trim();
+const reviewCode = (process.env.NEXT_PUBLIC_REVIEW_CODE ?? "").trim();
 export const DEMO =
   reviewEmail.includes("@") && /^\d{4}$/.test(reviewCode)
     ? { login: reviewEmail, emailCode: reviewCode }
