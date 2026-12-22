@@ -1,5 +1,4 @@
 import { type Conversation, disappearLabel } from "@realm/contracts";
-import { E2eeNotice } from "@realm/e2ee";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { type ReactNode, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
@@ -8,7 +7,7 @@ import { alert } from "@/alert";
 import { canDisappear, useDisappearing } from "@/chat/disappearing";
 import { useApi } from "@/data";
 import { useE2eeStatus } from "@/e2ee";
-import { dmParams, openEncryptedWith, openOrdinaryWith } from "@/e2ee/open-dm";
+import { setEncryption } from "@/e2ee/open-dm";
 import { Icon } from "@/icon";
 import type { IconName } from "@/icon-paths";
 import { useLiveEvent } from "@/live";
@@ -59,22 +58,32 @@ export default function ChatSettings() {
   const others = conv.recipients.filter((r) => r.id !== meId);
   const one = conv.type === "dm" ? others[0] : undefined;
   const name = conv.name ?? others.map((r) => r.displayName).join(", ");
-  const secure = conv.encryption === "mls";
-  // The switch is only here when this server and this phone can really do it.
-  const offered = one !== undefined && Platform.OS !== "web" && (secure || status !== "off");
+  /** One of the older separate encrypted chats (made by Realm 0.1.7 and before). */
+  const legacy = conv.encryption === "mls";
+  /** Encryption is on in this chat, for both people. */
+  const on = conv.encryptedBy != null;
+  const secure = on || legacy;
+  // The switch is only here when this server and this phone can really do it. Once it's on, it
+  // can always be turned off again.
+  const offered = one !== undefined && !legacy && Platform.OS !== "web" && (on || status !== "off");
 
-  async function go(open: typeof openEncryptedWith, failed: string) {
-    if (!one || switching) return;
+  async function go(turnOn: boolean) {
+    if (!conv || !one || switching) return;
     setSwitching(true);
     try {
-      const dm = await open(one.id);
-      // Off this screen and the chat under it, onto the other chat with the same person.
-      if (router.canGoBack()) router.back();
-      router.replace({ pathname: "/chat/[id]", params: dmParams(dm, name) });
+      // Same chat, same screen: only the setting changes.
+      const done = await setEncryption(conv, turnOn);
+      setData(done.conv);
+      if (done.problem) {
+        alert(
+          "Encryption is on",
+          `${done.problem} Open the chat to try again. Until this phone is ready, your messages there won't send.`,
+        );
+      }
     } catch (err) {
       alert(
-        failed,
-        err instanceof ApiError || err instanceof E2eeNotice ? err.message : "Try again.",
+        turnOn ? "Couldn't turn it on" : "Couldn't turn it off",
+        err instanceof ApiError ? err.message : "Check that you're online and try again.",
       );
     } finally {
       setSwitching(false);
@@ -92,18 +101,12 @@ export default function ChatSettings() {
     }
     sheet({
       title: "Turn on end-to-end encryption?",
-      line: [
-        `Only your phone and ${name}'s will be able to read these messages. Realm's servers can't.`,
-        "Before you do, know this:",
-        "•  The messages are saved on this phone only. Delete the app or change phones, and they're gone for good.",
-        "•  Words only: no photos, voice or files. And it doesn't open on the website.",
-        `•  It starts a new, empty chat with a lock. This one stays in your Inbox as it is.`,
-      ].join("\n\n"),
+      line: `New messages in this chat will be locked on your phones, for both of you. ${name} can turn it off too. Photos stay off while it's on.`,
       actions: [
         {
           label: "Turn it on",
           icon: "Lock",
-          onPress: () => void go(openEncryptedWith, "Couldn't turn it on"),
+          onPress: () => void go(true),
         },
       ],
       cancelLabel: "Keep it off",
@@ -113,12 +116,12 @@ export default function ChatSettings() {
   function turnOff() {
     sheet({
       title: "Turn off end-to-end encryption?",
-      line: `You'll go back to your ordinary chat with ${name}. It keeps its messages when you change phones. The encrypted chat stays in your Inbox, with its lock.`,
+      line: "New messages go back to normal for both of you. Locked messages stay on the phones that have them.",
       actions: [
         {
           label: "Turn it off",
           icon: "X",
-          onPress: () => void go(openOrdinaryWith, "Couldn't turn it off"),
+          onPress: () => void go(false),
         },
       ],
       cancelLabel: "Keep it on",
@@ -168,28 +171,30 @@ export default function ChatSettings() {
             {one ? <Verified kind={one.verified} size={18} /> : null}
           </View>
           <Text style={s.privacy}>
-            {secure
+            {legacy
               ? `Only your phone and ${name}'s can read this chat.`
-              : one
-                ? "Only the two of you can open this chat. If one of you reports a message, Realm's safety team sees that message and nothing else."
-                : "Only the people in this chat can open it. If someone reports a message, Realm's safety team sees that message and nothing else."}
+              : on
+                ? `Only your phone and ${name}'s can read new messages here.`
+                : one
+                  ? "Only the two of you can open this chat. If one of you reports a message, Realm's safety team sees that message and nothing else."
+                  : "Only the people in this chat can open it. If someone reports a message, Realm's safety team sees that message and nothing else."}
           </Text>
         </View>
 
         {offered ? (
           <View style={s.row}>
-            <Icon name="Lock" size={22} color={secure ? accent : t.colors.text} />
+            <Icon name="Lock" size={22} color={on ? accent : t.colors.text} />
             <View style={s.fill}>
               <Text style={s.label}>End-to-end encryption</Text>
               <Text style={s.line}>
-                {secure
-                  ? "On. Messages are saved on this phone only, and deleting the app deletes them."
-                  : "Off. Turn it on for a chat that even Realm's servers can't read."}
+                {on
+                  ? "On for both of you. New messages are saved on your phones only, and deleting the app deletes them."
+                  : "Off. Turn it on so even Realm's servers can't read new messages."}
               </Text>
             </View>
             <Toggle
-              value={secure}
-              onValueChange={(on) => (on ? turnOn() : turnOff())}
+              value={on}
+              onValueChange={(next) => (next ? turnOn() : turnOff())}
               disabled={switching || status === "starting"}
               accessibilityLabel="End-to-end encryption"
             />

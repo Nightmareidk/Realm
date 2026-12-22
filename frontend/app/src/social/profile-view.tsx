@@ -189,11 +189,8 @@ function ProfileBody({
     if (!profile) return;
     try {
       const dm = await openDmWith(profile.user.id);
-      // An encrypted chat says so in its header, so it's opened as the DM it is.
-      router.push({
-        pathname: "/chat/[id]",
-        params: dm.secure ? dmParams(dm, profile.user.displayName) : { id: dm.id },
-      });
+      // The chat itself knows whether encryption is on, and shows it once it has loaded.
+      router.push({ pathname: "/chat/[id]", params: dmParams(dm, profile.user.displayName) });
     } catch (err) {
       alert("Can't message them", err instanceof ApiError ? err.message : "Try again.");
     }

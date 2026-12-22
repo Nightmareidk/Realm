@@ -24,7 +24,8 @@ interface State {
 
 /**
  * An end-to-end encrypted chat as this device knows it. The server can't read those messages,
- * so it has no last message and no unread count for them: the device fills both in.
+ * so it has no last message and no unread count for them: the device fills both in. Its ids are
+ * this device's own ("e:12"), never the server's.
  */
 export interface SecurePreview {
   lastMessage: MessagePreview | null;
@@ -40,15 +41,33 @@ const emit = () => {
   for (const fn of listeners) fn();
 };
 
+const timeOf = (iso: string) => {
+  const t = Date.parse(iso);
+  return Number.isNaN(t) ? 0 : t;
+};
+
+/**
+ * Whether the device's last message in a chat is newer than the server's. A chat can hold both
+ * kinds (plain messages and lines on the server, encrypted ones on the phone), so the newer one
+ * by time wins. The two kinds of id are never compared with each other.
+ */
+function deviceIsNewer(c: Conversation, mine: SecurePreview | undefined): mine is SecurePreview {
+  if (!mine?.lastMessage) return false;
+  if (!c.lastMessage) return true;
+  return timeOf(mine.lastMessage.createdAt) > timeOf(c.lastMessage.createdAt);
+}
+
 /** Lays what the device knows over what the server sent, for encrypted chats. */
 function withSecure(next: State): State {
-  const ids = next.conversations.filter((c) => secure[c.id]).map((c) => c.id);
+  const ids = next.conversations.filter((c) => deviceIsNewer(c, secure[c.id])).map((c) => c.id);
   if (ids.length === 0) return next;
   return {
     ...next,
     conversations: next.conversations.map((c) => {
       const mine = secure[c.id];
-      return mine ? { ...c, lastMessage: mine.lastMessage, unread: mine.unread } : c;
+      return deviceIsNewer(c, mine)
+        ? { ...c, lastMessage: mine.lastMessage, unread: mine.unread }
+        : c;
     }),
     reads: {
       ...next.reads,

@@ -497,6 +497,52 @@ export class E2eeClient {
     });
   }
 
+  /**
+   * Makes sure this device is in the encrypted group of an existing one-to-one chat, after
+   * someone turned encryption on in it (0.1.8 and later: the same chat, not a separate one). The
+   * first phone in makes the group; the other one joins from the welcome waiting for it. A phone
+   * that can't get into the group as it is (a new phone, lost keys) starts the keys over.
+   */
+  startIn(channelId: string, recipientId: string): Promise<void> {
+    return this.serial(async () => {
+      this.requireReady();
+      const read = () =>
+        this.api.request<EncryptedGroupState>("GET", `/e2ee/channels/${channelId}`).catch((err) => {
+          throw isCode(err, "NOT_SET_UP") ? notSetUpNotice() : err;
+        });
+      const me = (await this.engine.identity())?.deviceId;
+      // The server's group has this device and the other person in it, and so does this device.
+      const inIt = async (s: EncryptedGroupState) =>
+        s.epoch !== null &&
+        s.devices.some((d) => d.deviceId === me) &&
+        s.devices.some((d) => d.userId === recipientId) &&
+        (await this.isIn(channelId));
+
+      // The other phone may have made the group already: this device's welcome is waiting. And
+      // anything still waiting from before is opened now, before an old group is replaced. The
+      // chat is read after that, so it matches what this device has just joined.
+      await this.pull();
+      let state = await read();
+      await this.requireNotHeld(channelId);
+      if (!(await inIt(state))) {
+        if (state.epoch === null) {
+          // Nobody has made it yet. If the other phone wins the race, this one joins theirs.
+          await this.createGroup(channelId, recipientId, false);
+          state = await read();
+        }
+        if (!(await inIt(state))) {
+          await this.requireNotHeld(channelId);
+          await this.createGroup(channelId, recipientId, true);
+        }
+      }
+      if (!(await this.isIn(channelId))) {
+        throw new E2eeNotice("not-in-chat", "This chat isn't ready on this device yet.");
+      }
+      // Makes sure the chat is in this device's list, even before anything is said in it.
+      await this.saveChat(await this.loadChat(channelId));
+    });
+  }
+
   /** Whether this device can send in a chat, or has to open it again first (`openDm`). */
   async isIn(channelId: string): Promise<boolean> {
     return (await this.engine.epoch(channelId)) !== null;
@@ -535,7 +581,10 @@ export class E2eeClient {
       throw notSetUpNotice();
     }
     if (await this.keyChanged(recipientId)) throw keyChangedNotice();
-    // Every KeyPackage's certificate is checked by the engine before the device is added.
+    // Every KeyPackage's certificate is checked by the engine before the device is added. A
+    // group this device still has from before (encryption turned off, then on again) is replaced
+    // here even when the server has no group any more.
+    const stale = (await this.engine.epoch(channelId)) !== null;
     const change = await this.engine.createGroup(
       channelId,
       claimed.packages.map((p) => ({
@@ -543,7 +592,7 @@ export class E2eeClient {
         deviceId: p.deviceId,
         keyPackage: fromBase64Url(p.keyPackage),
       })),
-      { replace },
+      { replace: replace || stale },
     );
     try {
       await this.api.request("POST", `/e2ee/channels/${channelId}/group`, {

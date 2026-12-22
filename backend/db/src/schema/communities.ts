@@ -155,6 +155,13 @@ export const channels = pgTable(
     colour: text(),
     /** Disappearing messages: how many seconds new messages last. Null when off. */
     disappearAfter: integer(),
+    /**
+     * End-to-end encryption in a one-to-one chat (app 0.1.8 and later): who turned it on, or
+     * null when it's off. It's the same chat either way; `encryption` stays 'none'.
+     */
+    e2eeOnBy: id(),
+    /** When encryption was last turned on or off in this chat. */
+    e2eeChangedAt: tstz(),
     lastMessageId: id(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

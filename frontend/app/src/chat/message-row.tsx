@@ -51,9 +51,13 @@ export function bodyOf(m: Pick<Message, "hidden" | "content" | "attachments" | "
         : (first.filename ?? "File");
 }
 
-/** The line a system message stands for ("Noor joined"), shown in the middle of the chat. */
-function systemLine(m: Message) {
+/**
+ * The line a system message stands for ("Noor joined"), shown in the middle of the chat. Lines
+ * about a chat setting say "You" when you changed it.
+ */
+function systemLine(m: Message, mine: boolean) {
   const who = m.author.displayName;
+  const actor = mine ? "You" : who;
   switch (m.type) {
     case "system_join":
       return `${who} joined`;
@@ -66,7 +70,12 @@ function systemLine(m: Message) {
     case "system_recipient_remove":
       return `${who} left the chat`;
     case "system_disappear":
-      return `${who} ${m.content}`;
+      return `${actor} ${m.content}`;
+    case "system_encryption":
+      // Only ever one of two lines: the words are ours, not taken from the message as they are.
+      return m.content === "turned off encryption"
+        ? `${actor} turned off encryption`
+        : `${actor} turned on encryption`;
     default:
       return m.content;
   }
@@ -105,7 +114,7 @@ type RowProps = {
 export const MessageRow = memo(function MessageRow(props: RowProps) {
   const s = useStyles(make);
   if (props.m.type.startsWith("system_")) {
-    return <Text style={s.system}>{systemLine(props.m)}</Text>;
+    return <Text style={s.system}>{systemLine(props.m, props.mine)}</Text>;
   }
   return <Bubble {...props} />;
 });

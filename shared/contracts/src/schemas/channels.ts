@@ -163,6 +163,13 @@ export const Conversation = Channel.extend({
   colour: ThemeAccent.nullable(),
   /** Disappearing messages: how many seconds new messages last; null when off. */
   disappearAfter: z.number().int().nullable(),
+  /**
+   * End-to-end encryption in this one-to-one chat: who turned it on (null when it's off). It's
+   * for both people, and either of them can turn it off again.
+   */
+  encryptedBy: Snowflake.nullable(),
+  /** When encryption was last turned on or off (null if it never was). */
+  encryptionChangedAt: IsoDateTime.nullable(),
 }).meta({ id: "Conversation" });
 export type Conversation = z.infer<typeof Conversation>;
 

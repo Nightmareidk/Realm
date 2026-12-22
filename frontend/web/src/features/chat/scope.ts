@@ -31,6 +31,10 @@ export interface ChatScope {
   cantSend: string;
 }
 
+/** What the website says in place of the composer while a chat is end-to-end encrypted. */
+export const ENCRYPTED_NOTE =
+  "End-to-end encryption is on. New messages are locked on your phones, so read and send them in the Realm app.";
+
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 
 export function roomScope(
@@ -74,6 +78,9 @@ export function conversationScope(
 ): ChatScope {
   // In a one-to-one DM, a block either way stops new messages (the server says so too).
   const blocked = c.type === "dm" && c.recipients.some((r) => blockedIds.includes(r.id));
+  // With encryption on, new messages are locked on the two phones. The website can't make
+  // them, so it shows the history but no composer.
+  const encrypted = c.encryptedBy != null;
   return {
     kind: "conversation",
     space: null,
@@ -81,15 +88,17 @@ export function conversationScope(
     meId,
     names: new Map(c.recipients.map((r) => [r.id, r.displayName])),
     label: conversationTitle(c),
-    canSend: !blocked,
+    canSend: !blocked && !encrypted,
     canManage: false,
-    canAttach: !blocked,
-    canPlace: MAPS_ON && !blocked,
+    canAttach: !blocked && !encrypted,
+    canPlace: MAPS_ON && !blocked && !encrypted,
     canReact: !blocked,
     canPin: true,
     canInvite: false,
-    cantSend: blocked
-      ? "You blocked this person. Unblock them in Privacy and safety to message them again."
-      : "You can't send messages here.",
+    cantSend: encrypted
+      ? ENCRYPTED_NOTE
+      : blocked
+        ? "You blocked this person. Unblock them in Privacy and safety to message them again."
+        : "You can't send messages here.",
   };
 }

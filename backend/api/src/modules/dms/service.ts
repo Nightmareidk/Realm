@@ -268,6 +268,8 @@ export class ConversationsService {
           awaiting: channel.type === "dm" && waiting.size > 0,
           colour: (channel.colour as Conversation["colour"]) ?? null,
           disappearAfter: channel.disappearAfter,
+          encryptedBy: channel.e2eeOnBy?.toString() ?? null,
+          encryptionChangedAt: channel.e2eeChangedAt?.toISOString() ?? null,
           pinnedAt,
         };
       },
@@ -316,7 +318,8 @@ export class ConversationsService {
       | "system_channel_rename"
       | "system_recipient_add"
       | "system_recipient_remove"
-      | "system_disappear",
+      | "system_disappear"
+      | "system_encryption",
     content: string,
     mention?: bigint,
   ) {
@@ -337,6 +340,25 @@ export class ConversationsService {
     const [message] = await this.messages.hydrate([row]);
     if (message)
       await this.deps.bus.publish(`dm:${channel.id}`, { type: "MESSAGE_CREATE", data: message });
+  }
+
+  /**
+   * Encryption was just turned on or off in a one-to-one chat (the e2ee module changes the
+   * channel). Says so in the chat, for both people, and updates both their views of it.
+   */
+  async encryptionChanged(
+    channel: ChannelRow,
+    userId: bigint,
+    recipients: readonly bigint[],
+    on: boolean,
+  ): Promise<void> {
+    await this.systemMessage(
+      channel,
+      userId,
+      "system_encryption",
+      on ? "turned on encryption" : "turned off encryption",
+    );
+    await this.announce(channel.id, recipients, "CHANNEL_UPDATE");
   }
 
   private async personFor(userId: bigint) {

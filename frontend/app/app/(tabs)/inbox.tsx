@@ -60,8 +60,7 @@ export default function Inbox() {
   const meId = session.status === "signedIn" ? session.user.id : null;
   const state = useUnreadState();
   // Said only where it's true: this device is set up for encrypted chats and has at least one.
-  const secureChats =
-    useE2eeStatus() === "ready" && state.conversations.some((c) => c.encryption === "mls");
+  const secureChats = useE2eeStatus() === "ready" && state.conversations.some(locked);
   const sheet = useSheet();
   const [filter, setFilter] = useState<Filter>("all");
   const [section, setSection] = useState<"chats" | "spaces" | "friends">("chats");
@@ -323,11 +322,51 @@ function title(c: Conversation, meId: string | null) {
   return others.map((r) => r.displayName).join(", ") || "Just you";
 }
 
+/**
+ * Whether a chat shows a lock: encryption is on in it (for both people), or it's one of the older
+ * separate encrypted chats.
+ */
+const locked = (c: Conversation) => c.encryptedBy != null || c.encryption === "mls";
+
+/** A line a chat made itself ("You turned on encryption"), in a few plain words. */
+function systemPreview(c: Conversation, meId: string | null) {
+  const m = c.lastMessage;
+  if (!m) return "";
+  const actor =
+    m.authorId === meId ? "You" : c.recipients.find((r) => r.id === m.authorId)?.displayName;
+  const what = (() => {
+    switch (m.type) {
+      case "system_encryption":
+        return m.content === "turned off encryption"
+          ? "turned off encryption"
+          : "turned on encryption";
+      case "system_disappear":
+        return m.content.startsWith("turned off")
+          ? "turned off disappearing messages"
+          : "changed disappearing messages";
+      case "system_join":
+        return "joined";
+      case "system_pin":
+        return "pinned a message";
+      case "system_channel_rename":
+        return "renamed the chat";
+      case "system_recipient_add":
+        return "added someone to the chat";
+      case "system_recipient_remove":
+        return "left the chat";
+      default:
+        return "changed the chat";
+    }
+  })();
+  return actor ? `${actor} ${what}` : what.charAt(0).toUpperCase() + what.slice(1);
+}
+
 function preview(c: Conversation, meId: string | null, unread = 0) {
   const m = c.lastMessage;
   if (!m) return "Say hi";
   // Several new ones: say how many, as Instagram does.
   if (unread > 1) return unread >= 99 ? "99+ new messages" : `${unread} new messages`;
+  if (m.type.startsWith("system_")) return systemPreview(c, meId);
   const who = m.authorId === meId ? "You: " : "";
   const body =
     m.content ||
@@ -364,14 +403,16 @@ function Row({
   const router = useRouter();
   const other = c.recipients.find((r) => r.id !== meId) ?? c.recipients[0];
   const name = title(c, meId);
-  // Its messages are on this device, not the server: the chat screen reads them from there.
-  const secure = c.encryption === "mls";
+  const secure = locked(c);
+  // One of the older separate encrypted chats: its messages are only on this device, and the
+  // chat screen reads them from there.
+  const legacy = c.encryption === "mls";
   return (
     <Pressable
       onPress={() =>
         router.push({
           pathname: "/chat/[id]",
-          params: { id: c.id, title: name, kind: c.type, ...(secure ? { secure: "1" } : {}) },
+          params: { id: c.id, title: name, kind: c.type, ...(legacy ? { secure: "1" } : {}) },
         })
       }
       onLongPress={onLongPress}

@@ -132,6 +132,13 @@ const Epoch = z.number().int().min(0).max(2_000_000_000);
 
 export const OpenEncryptedDmBody = z.object({ recipientId: Snowflake });
 
+/**
+ * Turn end-to-end encryption on or off in a one-to-one chat (0.1.8 and later). It's the same
+ * chat either way: a line in it says who changed it, and it's for both people.
+ */
+export const SetChatEncryptionBody = z.object({ on: z.boolean() });
+export type SetChatEncryptionBody = z.infer<typeof SetChatEncryptionBody>;
+
 /** The creator's first step: one welcome per device they added. */
 export const InitEncryptedGroupBody = z.object({
   welcomes: z

@@ -14,6 +14,8 @@ export const MessageType = z.enum([
   "system_recipient_add",
   "system_recipient_remove",
   "system_disappear",
+  /** "turned on encryption" / "turned off encryption" in a one-to-one chat (content says which). */
+  "system_encryption",
 ]);
 export type MessageType = z.infer<typeof MessageType>;
 

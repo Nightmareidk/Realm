@@ -12,6 +12,7 @@
  *   pnpm exec tsx scripts/e2ee-buddy.ts accept                     accept their changed security code
  *   pnpm exec tsx scripts/e2ee-buddy.ts newphone                   lose everything, set up again
  *   pnpm exec tsx scripts/e2ee-buddy.ts code                       the security code to compare
+ *   pnpm exec tsx scripts/e2ee-buddy.ts lock on|off <username> [text…]  encryption in your one chat
  *
  * Its account, session and keys live in realm/.data/e2ee-buddy (not in git). The storage key
  * sits in a file beside the sealed records, which is fine for a test tool and nothing else.
@@ -51,7 +52,7 @@ interface Account {
 const headers = (token?: string) => ({
   Accept: "application/json",
   "Content-Type": "application/json",
-  "X-Realm-Client": "android/0.1.5",
+  "X-Realm-Client": "android/0.1.8",
   "X-Realm-Device": "Test buddy",
   ...(token ? { Authorization: `Bearer ${token}` } : {}),
 });
@@ -211,6 +212,30 @@ async function chat() {
       );
       const channelId = await client.openDm(them.user.id);
       await client.sendText(channelId, words.join(" "));
+      break;
+    }
+    case "lock": {
+      // The 0.1.8 way: encryption is a switch in the ordinary chat, not a second chat.
+      const [onOff, username, ...words] = args;
+      if (onOff !== "on" && onOff !== "off") throw new Error("use: lock on|off <username> [text]");
+      const them = await call<{ user: { id: string } }>(
+        "GET",
+        `/users/${encodeURIComponent(username ?? "")}/profile`,
+        undefined,
+        me.token,
+      );
+      const dm = await call<{ id: string }>(
+        "POST",
+        "/users/@me/channels",
+        { recipientIds: [them.user.id] },
+        me.token,
+      );
+      await call("PUT", `/e2ee/channels/${dm.id}/encryption`, { on: onOff === "on" }, me.token);
+      say(`encryption ${onOff} in the chat with @${username}`);
+      if (onOff === "on") {
+        await client.startIn(dm.id, them.user.id);
+        if (words.length > 0) await client.sendText(dm.id, words.join(" "));
+      }
       break;
     }
     case "accept": {

@@ -55,7 +55,10 @@ const transport = {
   },
 };
 
-/** What the Inbox shows for an encrypted chat: its last message and what's unread, from here. */
+/**
+ * What the Inbox shows for an encrypted chat: its last message and what's unread, from here. Ids
+ * are this device's own (`deviceId`), so they're never mixed up with the server's.
+ */
 function previewOf(chat: ChatState, me: string): SecurePreview {
   const shown = chat.messages.filter((m) => !m.deleted);
   const last = shown.at(-1);
@@ -63,7 +66,7 @@ function previewOf(chat: ChatState, me: string): SecurePreview {
   return {
     lastMessage: last
       ? {
-          id: String(last.seq),
+          id: deviceId(last.seq),
           authorId: last.authorId,
           type: "default",
           content: last.text.slice(0, 140),
@@ -74,7 +77,7 @@ function previewOf(chat: ChatState, me: string): SecurePreview {
         }
       : null,
     unread: Math.min(99, shown.filter((m) => m.authorId !== me && m.seq > readSeq).length),
-    read: readSeq ? String(readSeq) : null,
+    read: readSeq ? deviceId(readSeq) : null,
   };
 }
 
@@ -248,9 +251,22 @@ const nobody = (id: string): UserSummary => ({
 });
 
 /**
- * A saved encrypted message in the shape the chat screen draws. `id` is its number on this
- * device (sortable, like the server's ids), and `nonce` carries the id the sender gave it, which
- * is what edits, deletes, reactions and reports must use.
+ * The id the chat screen gives an encrypted message saved on this device: "e:" and its number
+ * here. It can never be the same as a server id, and two of them sort by number (shorter first,
+ * then by letter, like the server's ids).
+ */
+export const deviceId = (seq: number) => `e:${seq}`;
+
+/** Whether a message in the chat screen is an encrypted one saved on this device. */
+export const isDeviceMessage = (m: { id: string }) => m.id.startsWith("e:");
+
+/** The number of a device message on this device (0 for a server message). */
+export const seqOf = (id: string) => (id.startsWith("e:") ? Number(id.slice(2)) || 0 : 0);
+
+/**
+ * A saved encrypted message in the shape the chat screen draws. `id` is its device id (see
+ * `deviceId`), and `nonce` carries the id the sender gave it, which is what edits, deletes,
+ * reactions and reports must use.
  */
 export function asMessage(
   m: ChatMessage,
@@ -261,7 +277,7 @@ export function asMessage(
   const goes = disappearsAt(m);
   const quoted = m.replyTo ? chat.messages.find((x) => x.id === m.replyTo) : undefined;
   return {
-    id: String(m.seq),
+    id: deviceId(m.seq),
     channelId: chat.channelId,
     author: people.get(m.authorId) ?? nobody(m.authorId),
     type: quoted ? "reply" : "default",
@@ -274,7 +290,7 @@ export function asMessage(
     })),
     replyTo: quoted
       ? {
-          id: String(quoted.seq),
+          id: deviceId(quoted.seq),
           author: people.get(quoted.authorId) ?? nobody(quoted.authorId),
           content: quoted.deleted ? null : quoted.text.slice(0, 140),
         }

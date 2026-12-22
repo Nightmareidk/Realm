@@ -214,7 +214,8 @@ export class MessagesService {
       throw badRequest("BAD_REQUEST", "You can't chat in this room.");
     }
     // An encrypted chat never takes readable text: only ciphertext, through /e2ee (docs/E2EE.md).
-    if (channel.encryption !== "none") {
+    // That's an old separate encrypted chat, or a one-to-one chat with encryption turned on.
+    if (channel.encryption !== "none" || channel.e2eeOnBy !== null) {
       throw badRequest("ENCRYPTED_CHAT", "This chat is end-to-end encrypted. Update the app.");
     }
     if (!has(permissions, Permission.SEND_MESSAGES)) {
@@ -432,6 +433,10 @@ export class MessagesService {
   async edit(channelId: bigint, messageId: bigint, userId: bigint, content: string) {
     const { row, ...ctx } = await this.own(channelId, messageId, userId);
     if (row.authorId !== userId) throw forbidden("You can only edit your own messages.");
+    // New words in a chat with encryption on would be readable on the server: not taken.
+    if (ctx.channel.encryption !== "none" || ctx.channel.e2eeOnBy !== null) {
+      throw badRequest("ENCRYPTED_CHAT", "This chat is end-to-end encrypted. Update the app.");
+    }
     if (row.type !== "default" && row.type !== "reply") {
       throw badRequest("BAD_REQUEST", "That message can't be edited.");
     }

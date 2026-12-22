@@ -33,7 +33,17 @@ import { canDisappear, DisappearPill, SwipeUp, useDisappearing } from "@/chat/di
 import { bodyOf, MessageRow, QUICK_REACTIONS, timeOf } from "@/chat/message-row";
 import { PhotoSend } from "@/chat/photo-send";
 import { PhotoViewer } from "@/chat/photo-viewer";
-import { asMessage, dropExpired, e2ee, syncE2ee, useE2eeStatus } from "@/e2ee";
+import {
+  asMessage,
+  deviceId,
+  dropExpired,
+  e2ee,
+  isDeviceMessage,
+  seqOf,
+  syncE2ee,
+  useE2eeStatus,
+} from "@/e2ee";
+import { acceptEncryption, acknowledged, rejoinEncryption, setEncryption } from "@/e2ee/open-dm";
 import { Icon } from "@/icon";
 import { leave } from "@/leave";
 import { live, useLiveEvent, useLiveStatus } from "@/live";
@@ -59,10 +69,10 @@ const said = (err: unknown, otherwise: string) =>
 /** Why an encrypted chat can't be used on this device right now, in plain words. */
 const SECURE_WAIT: Record<string, string> = {
   starting: "Getting this device ready for encrypted chats…",
-  none: "This chat is end-to-end encrypted. It opens once you're back online.",
+  none: "This chat is end-to-end encrypted. You can write once you're back online.",
   off: "Encrypted chats are switched off on this server.",
-  "needs-approval": "This chat is end-to-end encrypted, and was set up on another phone.",
-  unavailable: "This chat is end-to-end encrypted, and was set up on another phone.",
+  "needs-approval": "This chat is end-to-end encrypted, and this phone isn't set up for it yet.",
+  unavailable: "This chat is end-to-end encrypted, and this phone isn't set up for it yet.",
 };
 
 /** A short id for an outgoing message, so its echo can be matched. */
@@ -92,6 +102,22 @@ interface Outgoing {
   viewLimit?: 1 | 2;
   state: "sending" | "failed";
   error?: string;
+  /** Sent encrypted (kept on the phones only); otherwise it goes to the server as usual. */
+  secure?: boolean;
+}
+
+/** When a message was sent, as a number (0 if it can't be read). */
+const whenSent = (m: Message) => Date.parse(m.createdAt) || 0;
+
+/**
+ * Newest first, by time. A chat can mix plain messages from the server with encrypted ones from
+ * this phone, and their ids can't be compared with each other, so time decides.
+ */
+function newestFirst(list: Message[]): Message[] {
+  return list
+    .map((m, i) => ({ m, i, at: whenSent(m) }))
+    .sort((a, b) => b.at - a.at || a.i - b.i)
+    .map((x) => x.m);
 }
 
 type Row = { kind: "message"; m: Message } | { kind: "outgoing"; o: Outgoing };
@@ -122,7 +148,10 @@ export default function Chat() {
     kind?: string;
     /** An announcement room you can read but not post in. */
     readOnly?: string;
-    /** "1": an end-to-end encrypted chat. Its messages live on this device, not on the server. */
+    /**
+     * "1": one of the older separate encrypted chats (Realm 0.1.7 and before). Its messages live on
+     * this device only. Newer chats say whether encryption is on themselves.
+     */
     secure?: string;
   }>();
   const insets = useSafeAreaInsets();
@@ -135,7 +164,20 @@ export default function Chat() {
   /** This conversation as the list sees it: a request to you, or yours waiting to be accepted. */
   const [conv, setConv] = useState<Conversation | null>(null);
   const isDm = knownDm || conv?.type === "dm" || conv?.type === "group_dm";
-  const secure = secureParam === "1";
+  /** One of the older separate encrypted chats: everything in it is on this device. */
+  const legacy = secureParam === "1" || conv?.encryption === "mls";
+  /** Encryption is on in this one-to-one chat, for both people. */
+  const encryptedBy = conv?.encryptedBy ?? null;
+  const encryptionChangedAt = conv?.encryptionChangedAt ?? null;
+  /** New messages here are encrypted (sent through the phones' keys, never kept by the server). */
+  const secure = legacy || encryptedBy !== null;
+  /**
+   * A conversation whose own settings haven't loaded yet: until they have, it isn't known whether
+   * it's encrypted, so nothing that tells the server things (typing, read) is sent. A Space room
+   * opened from a link that didn't say so has no conversation at all, and isn't kept waiting.
+   */
+  const [notAConversation, setNotAConversation] = useState(false);
+  const convPending = (!kind || knownDm) && conv === null && !notAConversation;
   const secureStatus = useE2eeStatus();
   const secureReady = secureStatus === "ready";
   const theme = useTheme();
@@ -147,8 +189,10 @@ export default function Chat() {
   const [editing, setEditing] = useState<Message | null>(null);
   const [saving, setSaving] = useState(false);
   const [typing, setTyping] = useState<Record<string, number>>({});
-  /** How far the others in a conversation have read, by person. */
+  /** How far the others in a conversation have read, by person (server ids). */
   const [seenBy, setSeenBy] = useState<Record<string, string>>({});
+  /** How far the other person has read the encrypted messages, by person (device ids). */
+  const [seenDevice, setSeenDevice] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState<string | null>(null);
   // Now Playing gives a conversation its own colour when someone in it picked one. Without a pick,
   // the older colours give each chat one from its id; the newer colour sets (Afterglow and the
@@ -188,61 +232,64 @@ export default function Chat() {
   /** How long a new message lasts here, for one sent in an encrypted chat (the phones do it). */
   const lasts = conv?.disappearAfter ?? null;
 
+  /**
+   * The chat as one list: plain messages and lines from the server, and encrypted messages saved
+   * on this phone (the server never keeps those). Encrypted ones stay after encryption is turned
+   * off, on the phones that have them.
+   */
   const load = useCallback(async () => {
-    if (secure) {
-      // An encrypted chat is read from this device's sealed store: the server has no copy.
-      // (Depending on `secureReady` fills the chat in the moment this device finishes setting up.)
-      const client = secureReady ? e2ee.client : null;
-      if (!client) {
-        if (focused.current) setMessages((m) => m ?? []);
-        return;
+    let server: Message[] = [];
+    let failed: string | null = null;
+    // The older separate encrypted chats have nothing on the server.
+    if (!legacy) {
+      try {
+        server = (await api<MessagePage>(`/channels/${id}/messages?limit=50`)).messages;
+      } catch (err) {
+        failed = err instanceof ApiError ? err.message : "Couldn't load this chat.";
       }
-      const chat = await client.chat(id).catch(() => null);
-      if (!focused.current) return;
-      const all = chat?.messages ?? [];
-      const people = new Map((conv?.recipients ?? []).map((r) => [r.id, r]));
-      if (me) people.set(me.id, me);
-      setMessages(
-        chat
-          ? all
-              .filter((m) => !m.deleted && !m.status)
-              .map((m) => asMessage(m, chat, people, meId))
-              .reverse()
-          : [],
-      );
-      // Yours that are on their way, or didn't go: kept across restarts, so they can be retried.
-      setOutgoing(
-        all
-          .filter((m) => m.status)
-          .map((m) => ({
-            nonce: m.id,
-            content: m.text,
-            replyTo: null,
-            photos: [],
-            state: m.status === "failed" ? ("failed" as const) : ("sending" as const),
-          })),
-      );
-      setSeenBy(
-        Object.fromEntries(
-          Object.entries(chat?.seen ?? {}).flatMap(([userId, messageId]) => {
-            const seq = all.find((m) => m.id === messageId)?.seq;
-            return userId !== meId && seq ? [[userId, String(seq)]] : [];
-          }),
-        ),
-      );
-      setProblem(null);
-      return;
     }
-    try {
-      const page = await api<MessagePage>(`/channels/${id}/messages?limit=50`);
-      if (focused.current) setMessages(page.messages);
-      setProblem(null);
-    } catch (err) {
-      if (!focused.current) return;
-      setMessages((m) => m ?? []);
-      setProblem(err instanceof ApiError ? err.message : "Couldn't load this chat.");
-    }
-  }, [id, secure, secureReady, conv?.recipients, meId, me]);
+    // (Depending on `secureReady` fills the chat in the moment this device finishes setting up.)
+    const client = secureReady ? e2ee.client : null;
+    const chat = client ? await client.chat(id).catch(() => null) : null;
+    if (!focused.current) return;
+    const all = chat?.messages ?? [];
+    const people = new Map((conv?.recipients ?? []).map((r) => [r.id, r]));
+    if (me) people.set(me.id, me);
+    const device = chat
+      ? all.filter((m) => !m.deleted && !m.status).map((m) => asMessage(m, chat, people, meId))
+      : [];
+    setMessages((list) =>
+      newestFirst([
+        // Couldn't reach the server: keep what was already shown from it.
+        ...(failed ? (list ?? []).filter((m) => !isDeviceMessage(m)) : server),
+        ...device,
+      ]),
+    );
+    setProblem(failed);
+    if (!chat) return;
+    // Yours that are on their way, or didn't go: kept across restarts, so they can be retried.
+    // Plain ones on their way stay as they are.
+    const saved = new Set(all.map((m) => m.id));
+    const waiting: Outgoing[] = all
+      .filter((m) => m.status)
+      .map((m) => ({
+        nonce: m.id,
+        content: m.text,
+        replyTo: null,
+        photos: [],
+        secure: true,
+        state: m.status === "failed" ? ("failed" as const) : ("sending" as const),
+      }));
+    setOutgoing((list) => [...list.filter((o) => !(o.secure && saved.has(o.nonce))), ...waiting]);
+    setSeenDevice(
+      Object.fromEntries(
+        Object.entries(chat.seen).flatMap(([userId, messageId]) => {
+          const seq = all.find((m) => m.id === messageId)?.seq;
+          return userId !== meId && seq ? [[userId, deviceId(seq)]] : [];
+        }),
+      ),
+    );
+  }, [id, legacy, secureReady, conv?.recipients, meId, me]);
 
   // In an encrypted DM: whether the other person's security code changed and hasn't been
   // accepted yet. Checked on opening the chat, on coming back to it, and when it happens.
@@ -265,26 +312,58 @@ export default function Chat() {
     }, [secure, secureReady, themId]),
   );
 
-  // A new phone isn't in its old encrypted chats yet: opening one lets it back in.
+  // Whether this phone already said OK to encryption being turned on here (by the other person).
+  // null: not known yet, or encryption is off.
+  const [acked, setAcked] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!encryptedBy) {
+      setAcked(null);
+      return;
+    }
+    let current = true;
+    acknowledged({ id, encryptionChangedAt })
+      .then((yes) => {
+        if (current) setAcked(yes);
+      })
+      .catch(() => {
+        if (current) setAcked(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [id, encryptedBy, encryptionChangedAt]);
+
+  // A new phone isn't in the chat's encrypted group yet: opening the chat lets it in.
   useEffect(() => {
     if (!secure || !secureReady || !themId) return;
     const client = e2ee.client;
     if (!client) return;
-    client
-      .isIn(id)
-      .then((inIt) => (inIt ? null : client.openDm(themId)))
-      .catch(() => {
-        // Sending says what's wrong, in words, if it still is.
-      });
-  }, [secure, secureReady, themId, id]);
-
-  // An encrypted chat changed on this device (a message arrived, or one of yours went out).
-  useEffect(() => {
-    if (!secure) return;
-    return e2ee.onChat((channelId) => {
-      if (channelId === id) load();
+    if (legacy) {
+      client
+        .isIn(id)
+        .then((inIt) => (inIt ? null : client.openDm(themId)))
+        .catch(() => {
+          // Sending says what's wrong, in words, if it still is.
+        });
+      return;
+    }
+    // One chat: quietly, when you turned it on yourself or already said OK on this phone.
+    // Otherwise the bar asks first.
+    if (!conv || (encryptedBy !== meId && acked !== true)) return;
+    rejoinEncryption(conv).catch(() => {
+      // Sending says what's wrong, in words, if it still is.
     });
-  }, [secure, id, load]);
+  }, [secure, secureReady, themId, id, legacy, conv, encryptedBy, meId, acked]);
+
+  // Encrypted messages here changed on this device (one arrived, or one of yours went out). Also
+  // after encryption is turned off: what's saved here still shows.
+  useEffect(
+    () =>
+      e2ee.onChat((channelId) => {
+        if (channelId === id) load();
+      }),
+    [id, load],
+  );
 
   // In a conversation: where the others have read up to ("Seen"), and whether it's a request.
   const loadConv = useCallback(() => {
@@ -292,14 +371,20 @@ export default function Chat() {
     api<Conversation>(`/users/@me/channels/${id}`)
       .then((c) => {
         setConv(c);
-        // In an encrypted chat "Seen" travels inside the chat; the server doesn't know it.
-        if (!secure) setSeenBy(Object.fromEntries(c.seen.map((x) => [x.userId, x.messageId])));
+        // "Seen" for plain messages. For encrypted ones it travels inside the chat instead.
+        setSeenBy(Object.fromEntries(c.seen.map((x) => [x.userId, x.messageId])));
       })
-      .catch(() => {});
-  }, [id, kind, knownDm, secure]);
+      .catch((err) => {
+        // Not one of your conversations (a Space room): nothing to wait for. Anything else
+        // (offline) is tried again on the next look.
+        if (err instanceof ApiError && (err.status === 404 || err.status === 403)) {
+          setNotAConversation(true);
+        }
+      });
+  }, [id, kind, knownDm]);
   // (Coming back from the chat's settings too.)
   useFocusEffect(loadConv);
-  // Accepted (by them, or by you elsewhere): it's an ordinary chat now.
+  // Accepted (by them, or by you elsewhere), or encryption turned on or off.
   useLiveEvent("CHANNEL_UPDATE", (c) => {
     if (c.id === id) loadConv();
   });
@@ -311,13 +396,16 @@ export default function Chat() {
       load();
       // Encrypted: fetching what's waiting is what brings new messages in (then `load` runs).
       if (secure) syncE2ee();
-      const check = secure ? () => void syncE2ee() : load;
+      const check = () => {
+        if (!legacy) load();
+        if (secure) void syncE2ee();
+      };
       const t = status === "live" ? null : setInterval(check, FALLBACK_MS);
       return () => {
         focused.current = false;
         if (t) clearInterval(t);
       };
-    }, [load, status, secure]),
+    }, [load, status, secure, legacy]),
   );
 
   // Disappearing messages leave the screen when their time is up (the server deletes its copy).
@@ -328,18 +416,19 @@ export default function Chat() {
       const now = Date.now();
       const gone = (m: Message) => Boolean(m.expiresAt && Date.parse(m.expiresAt) <= now);
       setMessages((list) => (list?.some(gone) ? list.filter((m) => !gone(m)) : list));
-      if (secure) dropExpired();
+      // Encrypted ones are taken off this phone too (nothing happens when there are none).
+      dropExpired();
     };
     drop();
     const t = setInterval(drop, 5_000);
     return () => clearInterval(t);
-  }, [anyGoing, secure]);
+  }, [anyGoing]);
 
-  /** Put a message in its place: newest first, its outgoing copy taken away. */
+  /** Put a message in its place: newest first (by time), its outgoing copy taken away. */
   const upsert = useCallback((m: Message) => {
     setMessages((list) => {
       const rest = (list ?? []).filter((x) => x.id !== m.id);
-      const at = rest.findIndex((x) => olderId(x.id, m.id));
+      const at = rest.findIndex((x) => whenSent(x) < whenSent(m));
       return at === -1 ? [...rest, m] : [...rest.slice(0, at), m, ...rest.slice(at)];
     });
     if (m.nonce) setOutgoing((all) => all.filter((o) => o.nonce !== m.nonce));
@@ -411,28 +500,30 @@ export default function Chat() {
     return () => clearInterval(t);
   }, [anyTyping]);
 
-  // Reading the newest message marks the chat read (here, in the Inbox, and for "Seen").
-  const newest = messages?.[0]?.id;
-  /** In an encrypted chat: the sender's own id for the newest message, and who sent it. */
-  const newestSecureId = messages?.[0]?.nonce ?? null;
-  const newestAuthor = messages?.[0]?.author.id ?? null;
+  // Reading the newest message marks the chat read (here, in the Inbox, and for "Seen"). The
+  // server is only ever told about its own messages; encrypted ones are marked on the phones.
+  const newestServer = messages?.find((m) => !isDeviceMessage(m))?.id;
+  const newestDevice = messages?.find(isDeviceMessage);
+  /** The sender's own id for the newest encrypted message, and who sent it. */
+  const newestSecureId = newestDevice?.nonce ?? null;
+  const newestAuthor = newestDevice?.author.id ?? null;
   /** A message request to you (true), an ordinary chat (false), or not loaded yet (null). */
   const isRequest = conv ? conv.request : null;
   useEffect(() => {
-    if (!newest || !focused.current) return;
-    markRead(id, newest);
-    if (secure) {
-      // "Seen" goes to them inside the chat. It stays on this device instead while this is a
-      // message request (they aren't told until you accept), or with read receipts off. Until
-      // the conversation has loaded it isn't known which, so nothing is said yet.
-      if (isRequest !== null && newestSecureId && newestAuthor !== meId) {
-        const tell = e2ee.shareSeen && !isRequest;
-        e2ee.client?.markSeen(id, newestSecureId, tell).catch(() => {});
-      }
-      return;
+    if (!newestServer || !focused.current || legacy || convPending) return;
+    markRead(id, newestServer);
+    api(`/channels/${id}/ack`, { body: { messageId: newestServer } }).catch(() => {});
+  }, [id, newestServer, legacy, convPending]);
+  useEffect(() => {
+    if (!newestSecureId || !focused.current) return;
+    // "Seen" goes to them inside the chat. It stays on this device instead while this is a
+    // message request (they aren't told until you accept), or with read receipts off. Until
+    // the conversation has loaded it isn't known which, so nothing is said yet.
+    if (isRequest !== null && newestAuthor !== meId) {
+      const tell = e2ee.shareSeen && !isRequest;
+      e2ee.client?.markSeen(id, newestSecureId, tell).catch(() => {});
     }
-    api(`/channels/${id}/ack`, { body: { messageId: newest } }).catch(() => {});
-  }, [id, newest, secure, newestSecureId, newestAuthor, meId, isRequest]);
+  }, [id, newestSecureId, newestAuthor, meId, isRequest]);
 
   /** Send (or send again) one outgoing message: photos first, then the message itself. */
   const deliver = useCallback(
@@ -441,17 +532,30 @@ export default function Chat() {
         ...all.filter((x) => x.nonce !== o.nonce),
         { ...o, state: "sending", error: undefined },
       ]);
-      if (secure) {
+      if (o.secure) {
         try {
           const client = e2ee.client;
           if (!client) throw new E2eeNotice("not-ready", SECURE_WAIT[secureStatus] ?? "");
+          // Only an encrypted message can be answered inside the encrypted chat.
+          const quoted =
+            o.replyTo && isDeviceMessage(o.replyTo) ? (o.replyTo.nonce ?? undefined) : undefined;
           // The same id on a retry, so they never see it twice.
-          await client.sendText(id, o.content, o.replyTo?.nonce ?? undefined, o.nonce, lasts);
+          await client.sendText(id, o.content, quoted, o.nonce, lasts);
         } catch (err) {
+          // Turned off a moment ago (by the other person, say): fetch the chat again so the
+          // message box goes back to normal, and say so.
+          const turnedOff = err instanceof E2eeRequestError && err.code === "E2EE_OFF";
+          if (turnedOff) loadConv();
           setOutgoing((all) =>
             all.map((x) =>
               x.nonce === o.nonce
-                ? { ...x, state: "failed", error: said(err, "Something went wrong.") }
+                ? {
+                    ...x,
+                    state: "failed",
+                    error: turnedOff
+                      ? "Encryption was turned off in this chat."
+                      : said(err, "Something went wrong."),
+                  }
                 : x,
             ),
           );
@@ -472,35 +576,67 @@ export default function Chat() {
             nonce: o.nonce,
             attachmentIds,
             ...(o.viewLimit ? { viewLimit: o.viewLimit } : {}),
-            ...(o.replyTo ? { replyToId: o.replyTo.id } : {}),
+            // The server only knows its own messages, not encrypted ones on the phones.
+            ...(o.replyTo && !isDeviceMessage(o.replyTo) ? { replyToId: o.replyTo.id } : {}),
           },
         });
         upsert(made);
         live.sent(id);
       } catch (err) {
+        // Encryption was turned on a moment ago: fetch the chat again so new messages go
+        // encrypted, and say so instead of the server's words for older apps.
+        const turnedOn = err instanceof ApiError && err.code === "ENCRYPTED_CHAT";
+        if (turnedOn) loadConv();
         setOutgoing((all) =>
           all.map((x) =>
             x.nonce === o.nonce
               ? {
                   ...x,
                   state: "failed",
-                  error: err instanceof ApiError ? err.message : "Something went wrong.",
+                  error: turnedOn
+                    ? o.photos.length
+                      ? "Photos can't be sent while encryption is on."
+                      : "Encryption was just turned on."
+                    : err instanceof ApiError
+                      ? err.message
+                      : "Something went wrong.",
                 }
               : x,
           ),
         );
       }
     },
-    [id, upsert, secure, secureStatus, lasts],
+    [id, upsert, secureStatus, lasts, loadConv],
+  );
+
+  /**
+   * Try a message that didn't go once more. One written before encryption was turned on goes
+   * encrypted now (photos can't, so those stay as they are).
+   */
+  const retry = useCallback(
+    (o: Outgoing) => {
+      if (o.secure || !secure || o.photos.length > 0) {
+        deliver(o);
+        return;
+      }
+      setOutgoing((all) => all.filter((x) => x.nonce !== o.nonce));
+      deliver({ ...o, nonce: newMessageId(), secure: true });
+    },
+    [deliver, secure],
   );
 
   async function send() {
+    // Not yet known whether this chat is encrypted: ask again, and wait rather than guess.
+    if (convPending) {
+      loadConv();
+      return;
+    }
     const content = text.trim();
     if (editing) {
       if (!content || saving) return;
       setSaving(true);
       try {
-        if (secure) {
+        if (isDeviceMessage(editing)) {
           if (!e2ee.client || !editing.nonce) throw new E2eeNotice("not-ready", "Try again.");
           await e2ee.client.edit(id, editing.nonce, content);
         } else {
@@ -514,9 +650,18 @@ export default function Chat() {
         setEditing(null);
         setText("");
       } catch (err) {
+        // Encryption was turned on a moment ago: a plain message can't take new words now.
+        const turnedOn = err instanceof ApiError && err.code === "ENCRYPTED_CHAT";
+        if (turnedOn) {
+          loadConv();
+          setEditing(null);
+          setText("");
+        }
         sheet({
           title: "Not changed",
-          line: said(err, "Try again."),
+          line: turnedOn
+            ? "Encryption is on in this chat now, so messages from before can't be changed."
+            : said(err, "Try again."),
           actions: [],
         });
       } finally {
@@ -525,6 +670,16 @@ export default function Chat() {
       return;
     }
     if (!content && photos.length === 0) return;
+    // Photos can't go encrypted. (They can only be here if they were picked just before
+    // encryption was turned on.)
+    if (secure && photos.length > 0) {
+      sheet({
+        title: "Photos can't be sent",
+        line: "Encryption is on in this chat, and photos stay off while it's on. Take them out to send your message.",
+        actions: [],
+      });
+      return;
+    }
     Haptics.selectionAsync();
     const o: Outgoing = {
       nonce: secure ? newMessageId() : nonce(),
@@ -532,6 +687,7 @@ export default function Chat() {
       replyTo,
       photos,
       state: "sending",
+      ...(secure ? { secure: true } : {}),
     };
     setText("");
     setInputHeight(INPUT_MIN);
@@ -612,7 +768,7 @@ export default function Chat() {
       const on = !m.reactions.some((r) => r.emoji === emoji && r.me);
       adjust(m.id, emoji, on, true);
       try {
-        if (secure) {
+        if (isDeviceMessage(m)) {
           if (!e2ee.client || !m.nonce) throw new E2eeNotice("not-ready", "Try again.");
           await e2ee.client.react(id, m.nonce, emoji, !on);
         } else {
@@ -629,7 +785,7 @@ export default function Chat() {
         });
       }
     },
-    [adjust, id, sheet, secure],
+    [adjust, id, sheet],
   );
 
   const reply = useCallback((m: Message) => {
@@ -645,16 +801,27 @@ export default function Chat() {
   const unsendable = useCallback(
     (m: Message) => {
       if (Date.now() - Date.parse(m.createdAt) <= MESSAGE_UNSEND_WINDOW_MS) return true;
+      if (isDeviceMessage(m)) {
+        const seq = seqOf(m.id);
+        return !Object.values(seenDevice).some((x) => seqOf(x) >= seq);
+      }
       return !Object.values(seenBy).some((x) => !olderId(x, m.id));
     },
-    [seenBy],
+    [seenBy, seenDevice],
   );
 
   /** Long-press: react, reply, copy, and edit or delete yours, or report someone else's. */
   const menu = useCallback(
     (m: Message) => {
       const mine = m.author.id === meId;
-      const editable = mine && !m.hidden && m.content && canStillEdit(m.createdAt);
+      // While encryption is on, a plain message from before can't be changed: the new words
+      // would be readable on the server (it refuses them too).
+      const editable =
+        mine &&
+        !m.hidden &&
+        m.content &&
+        canStillEdit(m.createdAt) &&
+        (isDeviceMessage(m) || !secure);
       sheet({
         top: m.hidden
           ? undefined
@@ -710,7 +877,8 @@ export default function Chat() {
                 },
               ]
             : []),
-          ...(isDm && !secure
+          // Encrypted messages are only on the phones: there's nothing on the server to hide.
+          ...(isDm && !isDeviceMessage(m)
             ? [
                 {
                   label: "Delete for you",
@@ -750,7 +918,7 @@ export default function Chat() {
                           danger: true,
                           onPress: async () => {
                             try {
-                              if (secure) {
+                              if (isDeviceMessage(m)) {
                                 if (!e2ee.client || !m.nonce) {
                                   throw new E2eeNotice("not-ready", "Try again.");
                                 }
@@ -787,7 +955,9 @@ export default function Chat() {
                         m.id,
                         m.author,
                         // Encrypted: the report carries this one message and the proof it's theirs.
-                        secure && m.nonce ? { channelId: id, messageId: m.nonce } : undefined,
+                        isDeviceMessage(m) && m.nonce
+                          ? { channelId: id, messageId: m.nonce }
+                          : undefined,
                       ),
                   },
                   {
@@ -829,8 +999,23 @@ export default function Chat() {
   const lastSaid = messages?.find((m) => !m.type.startsWith("system_"));
   const statusId =
     isDm && outgoing.length === 0 && myNewest && lastSaid?.id === myNewest.id ? myNewest.id : null;
-  const delivery: "sent" | "seen" =
-    myNewest && seenUpTo && !olderId(seenUpTo, myNewest.id) ? "seen" : "sent";
+  const seen = myNewest
+    ? isDeviceMessage(myNewest)
+      ? Object.values(seenDevice).some((x) => seqOf(x) >= seqOf(myNewest.id))
+      : Boolean(seenUpTo && !olderId(seenUpTo, myNewest.id))
+    : false;
+  const delivery: "sent" | "seen" = seen ? "seen" : "sent";
+  /**
+   * The other person turned encryption on and this phone hasn't said OK yet: the bar asks, in
+   * place of the message box. The one who turned it on never sees it.
+   */
+  const mustDecide =
+    isDm &&
+    conv?.type === "dm" &&
+    !conv.request &&
+    encryptedBy !== null &&
+    encryptedBy !== meId &&
+    acked === false;
 
   const rows = useMemo<Row[]>(
     () => [
@@ -845,9 +1030,9 @@ export default function Chat() {
   const typers = Object.keys(typing).map(
     (uid) => messages?.find((m) => m.author.id === uid)?.author.displayName ?? "Someone",
   );
-  const canSend = editing
-    ? text.trim().length > 0 && !saving
-    : text.trim().length > 0 || photos.length > 0;
+  const canSend =
+    !convPending &&
+    (editing ? text.trim().length > 0 && !saving : text.trim().length > 0 || photos.length > 0);
 
   return (
     <AppScreen>
@@ -860,9 +1045,14 @@ export default function Chat() {
           pointerEvents="none"
         />
       ) : null}
-      {isDm && conv ? <ChatHeader conv={conv} meId={meId} /> : <TopBar title={title ?? "Chat"} />}
-      {isDm && secure && secureReady ? (
-        // Said only when it's true: an encrypted chat, opened by this device with its own keys.
+      {isDm && conv ? (
+        <ChatHeader conv={conv} meId={meId} secure={secure} />
+      ) : (
+        <TopBar title={title ?? "Chat"} />
+      )}
+      {isDm && secure && secureReady && codeChanged ? (
+        // Their key is not the one this device knows: nothing new from them is trusted until
+        // you've checked the code and accepted it. (The lock in the header says it's encrypted.)
         <Pressable
           onPress={() => {
             if (them) {
@@ -873,27 +1063,16 @@ export default function Chat() {
             }
           }}
           accessibilityRole="button"
-          accessibilityLabel={
-            codeChanged ? `${them?.displayName}'s security code changed` : "End-to-end encrypted"
-          }
+          accessibilityLabel={`${them?.displayName}'s security code changed`}
           accessibilityHint="Opens the security code for this chat"
           style={({ pressed }) => [s.notice, pressed && s.dim]}
         >
-          {codeChanged ? (
-            // Their key is not the one this device knows: nothing new from them is trusted
-            // until you've checked the code and accepted it.
-            <View style={[s.noticeLock, { borderColor: t.colors.danger }]}>
-              <Icon name="WarningCircle" size={14} color={t.colors.danger} />
-              <Text style={[s.noticeLockText, { color: t.colors.text }]}>
-                Security code changed. Check it
-              </Text>
-            </View>
-          ) : (
-            <View style={s.noticeLock}>
-              <Icon name="Lock" size={13} color={t.colors.textSoft} />
-              <Text style={s.noticeLockText}>End-to-end encrypted</Text>
-            </View>
-          )}
+          <View style={[s.noticeLock, { borderColor: t.colors.danger }]}>
+            <Icon name="WarningCircle" size={14} color={t.colors.danger} />
+            <Text style={[s.noticeLockText, { color: t.colors.text }]}>
+              Security code changed. Check it
+            </Text>
+          </View>
         </Pressable>
       ) : null}
       {isDm && conv?.disappearAfter ? (
@@ -925,7 +1104,7 @@ export default function Chat() {
               renderItem={({ item, index }) => {
                 if (item.kind === "outgoing") {
                   return (
-                    <OutgoingRow o={item.o} accent={accent} onAccent={onAccent} onRetry={deliver} />
+                    <OutgoingRow o={item.o} accent={accent} onAccent={onAccent} onRetry={retry} />
                   );
                 }
                 const m = item.m;
@@ -974,6 +1153,16 @@ export default function Chat() {
               if (meId) refreshUnread(meId).catch(() => {});
               if (router.canGoBack()) router.back();
               else router.replace("/inbox");
+            }}
+          />
+        ) : mustDecide && conv && secureReady ? (
+          <EncryptionBar
+            conv={conv}
+            meId={meId}
+            onAccepted={() => setAcked(true)}
+            onTurnedOff={(c) => {
+              setConv(c);
+              if (meId) refreshUnread(meId).catch(() => {});
             }}
           />
         ) : secure && (secureStatus === "needs-approval" || secureStatus === "unavailable") ? (
@@ -1074,7 +1263,8 @@ export default function Chat() {
                 onChangeText={(v) => {
                   setText(v);
                   // "Typing…" isn't sent in an encrypted chat: it would tell the server when.
-                  if (v.trim() && !editing && !secure) live.typing(id);
+                  // Nor before the chat has said whether it is one.
+                  if (v.trim() && !editing && !secure && !convPending) live.typing(id);
                 }}
                 placeholder={editing ? "Edit message" : `Message ${title ?? ""}`.trim()}
                 placeholderTextColor={t.colors.textMuted}
@@ -1143,8 +1333,17 @@ export default function Chat() {
 /**
  * A conversation's header: who it's with (their picture, name and badge), and whether they're
  * around right now; tap it for their profile. Groups show their name and how many are in it.
+ * While end-to-end encryption is on, a lock sits next to the name; tap it for the security code.
  */
-function ChatHeader({ conv, meId }: { conv: Conversation; meId: string | null }) {
+function ChatHeader({
+  conv,
+  meId,
+  secure,
+}: {
+  conv: Conversation;
+  meId: string | null;
+  secure: boolean;
+}) {
   const { t } = useTheme();
   const s = useStyles(make);
   const router = useRouter();
@@ -1162,6 +1361,15 @@ function ChatHeader({ conv, meId }: { conv: Conversation; meId: string | null })
           ? "Busy"
           : `@${one.username}`
     : `${conv.recipients.length} people`;
+  const lock = secure && one !== undefined;
+  const openSafety = () => {
+    if (one) {
+      router.push({
+        pathname: "/chat/safety",
+        params: { userId: one.id, name: one.displayName },
+      });
+    }
+  };
   return (
     <View style={[s.head, { paddingTop: insets.top + 4 }]}>
       <Pressable
@@ -1178,7 +1386,12 @@ function ChatHeader({ conv, meId }: { conv: Conversation; meId: string | null })
         }
         disabled={!one}
         accessibilityRole={one ? "link" : "header"}
-        accessibilityLabel={`${name}. ${line}`}
+        accessibilityLabel={`${name}${lock ? ", end-to-end encrypted" : ""}. ${line}`}
+        // The lock inside can't be reached on its own by a screen reader: the same choice is here.
+        accessibilityActions={lock ? [{ name: "security", label: "Security code" }] : undefined}
+        onAccessibilityAction={(e) => {
+          if (e.nativeEvent.actionName === "security") openSafety();
+        }}
         style={s.headWho}
       >
         {one ? (
@@ -1193,6 +1406,17 @@ function ChatHeader({ conv, meId }: { conv: Conversation; meId: string | null })
               {name}
             </Text>
             {one ? <Verified kind={one.verified} size={15} /> : null}
+            {lock ? (
+              <Pressable
+                onPress={openSafety}
+                hitSlop={12}
+                accessibilityRole="button"
+                accessibilityLabel="End-to-end encrypted. Security code"
+                style={({ pressed }) => [s.headLock, pressed && s.dim]}
+              >
+                <Icon name="Lock" size={15} color={t.colors.textSoft} />
+              </Pressable>
+            ) : null}
           </View>
           <Text style={[s.headLine, status === "online" && s.headOnline]} numberOfLines={1}>
             {line}
@@ -1311,6 +1535,92 @@ function RequestBar({
           pending={busy}
           pendingLabel="Accepting"
           onPress={accept}
+          style={s.fill}
+        />
+      </View>
+    </View>
+  );
+}
+
+/**
+ * The other person turned end-to-end encryption on, in place of the message box until this
+ * phone answers. OK joins the encrypted chat on this phone; Turn off turns it off for both.
+ */
+function EncryptionBar({
+  conv,
+  meId,
+  onAccepted,
+  onTurnedOff,
+}: {
+  conv: Conversation;
+  meId: string | null;
+  onAccepted: () => void;
+  onTurnedOff: (c: Conversation) => void;
+}) {
+  const { t } = useTheme();
+  const s = useStyles(make);
+  const insets = useSafeAreaInsets();
+  const sheet = useSheet();
+  const [busy, setBusy] = useState<"ok" | "off" | null>(null);
+  const by = conv.recipients.find((r) => r.id === conv.encryptedBy && r.id !== meId);
+  const name = by?.displayName ?? "They";
+  const failed = (err: unknown) =>
+    sheet({
+      title: "That didn't work",
+      line: err instanceof ApiError ? err.message : "Check that you're online and try again.",
+      actions: [],
+    });
+
+  async function ok() {
+    if (busy) return;
+    setBusy("ok");
+    try {
+      await acceptEncryption(conv);
+      onAccepted();
+    } catch (err) {
+      failed(err);
+    } finally {
+      setBusy(null);
+    }
+  }
+  async function off() {
+    if (busy) return;
+    setBusy("off");
+    try {
+      onTurnedOff((await setEncryption(conv, false)).conv);
+    } catch (err) {
+      failed(err);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <View
+      style={[s.request, { paddingBottom: insets.bottom + 12 }]}
+      accessibilityLiveRegion="polite"
+    >
+      <View style={s.encryptTitleRow}>
+        <Icon name="Lock" size={17} color={t.colors.heading} />
+        <Text style={s.requestTitle}>{name} turned on encryption</Text>
+      </View>
+      <Text style={s.requestLine}>New messages are locked on your phones.</Text>
+      <View style={s.requestActions}>
+        <Pill
+          size="md"
+          kind="ghost"
+          label="Turn off"
+          pending={busy === "off"}
+          pendingLabel="Turning off"
+          onPress={off}
+          style={s.fill}
+        />
+        <Pill
+          size="md"
+          label="OK"
+          pending={busy === "ok"}
+          pendingLabel="Getting ready"
+          onPress={ok}
           style={s.fill}
         />
       </View>
@@ -1495,6 +1805,7 @@ const make = (t: NativeTheme) =>
     headIcon: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
     headWho: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44 },
     headNameRow: { flexDirection: "row", alignItems: "center", gap: 4 },
+    headLock: { marginLeft: 2 },
     headName: {
       fontFamily: t.fonts.bold,
       fontSize: 16.5 * t.textScale,
@@ -1549,6 +1860,12 @@ const make = (t: NativeTheme) =>
       textAlign: "center",
     },
     requestActions: { flexDirection: "row", gap: 8, marginTop: 8 },
+    encryptTitleRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 7,
+    },
     quick: { flexDirection: "row", justifyContent: "space-between", gap: 6 },
     quickOne: {
       flex: 1,

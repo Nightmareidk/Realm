@@ -4,6 +4,7 @@ import {
   CaretLeft,
   HourglassMedium,
   Info,
+  Lock,
   MagnifyingGlass,
   Sparkle,
   UserPlus,
@@ -32,7 +33,7 @@ import { Chat } from "@/features/spaces/chat";
 import { Avatar, presenceLabel } from "@/features/spaces/person";
 import { ApiError, api } from "@/lib/api";
 import { cx } from "@/lib/cx";
-import { ConversationAvatar, WhoCanReadChip } from "./parts";
+import { ConversationAvatar, isEncrypted, WhoCanReadChip } from "./parts";
 
 /** One DM or group chat: who it's with, the chat, and its details. */
 export function ConversationView({ id }: { id: string }) {
@@ -90,7 +91,11 @@ export function ConversationView({ id }: { id: string }) {
   }
 
   const title = conversationTitle(c);
-  const secure = c.encryption === "mls";
+  // An older separate encrypted chat: everything in it is on the phones, so it opens only there.
+  const legacySecure = c.encryption === "mls";
+  // Encryption on (either kind): show the lock. In the one shared chat the earlier plain
+  // messages still show here; only the composer gives way to a note.
+  const secure = isEncrypted(c);
   const other = c.type === "dm" ? c.recipients[0] : undefined;
   const otherStatus = other ? (presence[other.id] ?? "offline") : null;
   const around = c.recipients.filter((r) => presence[r.id] && presence[r.id] !== "offline").length;
@@ -123,8 +128,19 @@ export function ConversationView({ id }: { id: string }) {
         >
           <ConversationAvatar conversation={c} presence={presence} size={40} />
           <span className="min-w-0">
-            <span className="block truncate font-display text-[1.15rem] leading-tight font-bold tracking-[-0.02em] text-fg md:text-[1.3rem]">
-              {title}
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate font-display text-[1.15rem] leading-tight font-bold tracking-[-0.02em] text-fg md:text-[1.3rem]">
+                {title}
+              </span>
+              {secure && (
+                <Lock
+                  role="img"
+                  aria-label="End-to-end encrypted"
+                  size={16}
+                  weight="fill"
+                  className="shrink-0 text-fg-soft"
+                />
+              )}
             </span>
             <span className="block truncate text-[0.85rem] text-fg-soft sm:hidden">
               {secure ? "End-to-end encrypted" : other ? "Only you two" : "Only this group"}
@@ -172,7 +188,7 @@ export function ConversationView({ id }: { id: string }) {
         </p>
       )}
       <div className="relative flex min-h-0 flex-1 flex-col">
-        {secure ? (
+        {legacySecure ? (
           <div className="flex flex-1 flex-col items-center justify-center px-6 py-16 text-center">
             <p className="font-display text-[1.4rem] font-bold text-fg">
               This chat opens in the Realm app.
@@ -210,8 +226,8 @@ export function ConversationView({ id }: { id: string }) {
           </p>
           <p>
             Your messages are kept on Realm's servers, so they're still here when you change phones.
-            That means this chat is not end-to-end encrypted. A chat that is has a lock, and opens
-            only in the Realm app.
+            That means this chat is not end-to-end encrypted. Either of you can turn encryption on
+            in the Realm app. Then the chat shows a lock, and new messages open only on your phones.
           </p>
           <button type="button" onClick={() => setExplain(false)} className={pill("ghost", "md")}>
             Got it
@@ -243,7 +259,8 @@ function Details({
   const [adding, setAdding] = useState(false);
   const [query, setQuery] = useState("");
   const router = useRouter();
-  const secure = c.encryption === "mls";
+  const secure = isEncrypted(c);
+  const legacySecure = c.encryption === "mls";
   const group = c.type === "group_dm";
   const other = c.type === "dm" ? c.recipients[0] : undefined;
 
@@ -293,8 +310,10 @@ function Details({
       <p className="text-[0.92rem] text-fg-soft">
         {secure ? (
           <>
-            <span className="font-bold text-fg">End-to-end encrypted.</span> Only the two of you can
-            read this chat, in the Realm app.
+            <span className="font-bold text-fg">End-to-end encrypted.</span>{" "}
+            {legacySecure
+              ? "Only the two of you can read this chat, in the Realm app."
+              : "New messages are kept only on your phones, so only the two of you can read them, in the Realm app. Earlier messages stay here as they were. Either of you can turn encryption off in the app."}
           </>
         ) : (
           <>

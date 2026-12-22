@@ -1,6 +1,13 @@
 "use client";
 
-import { BellSlash, MagnifyingGlass, NotePencil, PushPin, UsersThree } from "@phosphor-icons/react";
+import {
+  BellSlash,
+  Lock,
+  MagnifyingGlass,
+  NotePencil,
+  PushPin,
+  UsersThree,
+} from "@phosphor-icons/react";
 import type { Conversation, PresenceStatus } from "@realm/contracts";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -19,7 +26,7 @@ import { cx } from "@/lib/cx";
 import { COURSE_DEMO } from "@/lib/public-config";
 import { HelperRow } from "./helper-chat";
 import { NotesRow } from "./notes";
-import { ConversationAvatar, previewLine, shortWhen } from "./parts";
+import { ConversationAvatar, isEncrypted, previewLine, shortWhen } from "./parts";
 
 type Filter = "all" | "unread" | "groups" | "requests";
 
@@ -267,6 +274,15 @@ function Row({
           >
             {title}
           </span>
+          {isEncrypted(c) && (
+            <Lock
+              role="img"
+              aria-label="End-to-end encrypted"
+              size={14}
+              weight="fill"
+              className="shrink-0 text-fg-soft"
+            />
+          )}
           {c.lastMessage && (
             <time
               dateTime={c.lastMessage.createdAt}

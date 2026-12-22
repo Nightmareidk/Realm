@@ -38,6 +38,7 @@ export const messageType = pgEnum("message_type", [
   "system_recipient_add",
   "system_recipient_remove",
   "system_disappear",
+  "system_encryption",
 ]);
 
 export const messages = pgTable(

@@ -5,6 +5,7 @@ import {
   ArrowDown,
   Flag,
   HourglassMedium,
+  Lock,
   PencilSimple,
   Plus,
   PushPin,
@@ -441,6 +442,8 @@ export function Chat({
                           <UserPlus aria-hidden="true" size={15} />
                         ) : it.message.type === "system_disappear" ? (
                           <HourglassMedium aria-hidden="true" size={15} />
+                        ) : it.message.type === "system_encryption" ? (
+                          <Lock aria-hidden="true" size={15} />
                         ) : (
                           <PencilSimple aria-hidden="true" size={15} />
                         )}
@@ -602,8 +605,16 @@ export function Chat({
             onEditLast={startEditLast}
           />
         ) : (
-          <p className="rounded-[1.4rem] px-5 py-4 text-fg-soft shadow-[inset_0_0_0_1.5px_var(--r-border)]">
-            {scope.cantSend}
+          <p className="flex items-start gap-3 rounded-[1.4rem] px-5 py-4 text-fg-soft shadow-[inset_0_0_0_1.5px_var(--r-border)]">
+            {scope.conversation?.encryptedBy != null && (
+              <Lock
+                aria-hidden="true"
+                size={18}
+                weight="fill"
+                className="mt-0.5 shrink-0 text-fg"
+              />
+            )}
+            <span>{scope.cantSend}</span>
           </p>
         )}
       </div>
@@ -687,6 +698,11 @@ function noteText(m: Message, meId: string, names: Map<string, string>) {
         : `${who} removed the group's name.`;
     case "system_disappear":
       return `${who} ${m.content}.`;
+    case "system_encryption":
+      // The server writes "turned on encryption" or "turned off encryption".
+      return m.content === "turned off encryption"
+        ? `${who} turned off encryption.`
+        : `${who} turned on encryption.`;
     case "system_recipient_add":
       return `${who} added ${them}.`;
     case "system_recipient_remove":

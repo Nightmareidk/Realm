@@ -4,6 +4,14 @@ import type { Conversation, PresenceStatus } from "@realm/contracts";
 import { Avatar } from "@/features/spaces/person";
 import { cx } from "@/lib/cx";
 
+/**
+ * Whether new messages in this chat are end-to-end encrypted: a chat where someone turned
+ * encryption on, or an older separate encrypted chat. The website can't read those messages.
+ */
+export function isEncrypted(c: Pick<Conversation, "encryption" | "encryptedBy">): boolean {
+  return c.encryptedBy != null || c.encryption === "mls";
+}
+
 /** A conversation's picture: the person (with their presence), or two of the group, overlapped. */
 export function ConversationAvatar({
   conversation: c,
@@ -67,9 +75,13 @@ export function previewLine(c: Conversation, meId: string | undefined): string {
         ? "Renamed the group"
         : m.type === "system_disappear"
           ? "Changed disappearing messages"
-          : m.type === "system_recipient_add"
-            ? "Added someone"
-            : "Someone left";
+          : m.type === "system_encryption"
+            ? m.content === "turned off encryption"
+              ? "Turned off encryption"
+              : "Turned on encryption"
+            : m.type === "system_recipient_add"
+              ? "Added someone"
+              : "Someone left";
   }
   const what = m.content
     ? m.content

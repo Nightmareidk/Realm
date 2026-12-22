@@ -85,6 +85,8 @@ export const ErrorCode = z.enum([
   "EPOCH_STALE",
   /** This chat is end-to-end encrypted: the server only takes ciphertext for it. */
   "ENCRYPTED_CHAT",
+  /** Encryption is turned off in this one-to-one chat, so it takes no ciphertext right now. */
+  "E2EE_OFF",
   /** The AI message helper can't answer right now (its AI service is down or not set up). */
   "HELPER_UNAVAILABLE",
 ]);

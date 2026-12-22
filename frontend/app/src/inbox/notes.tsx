@@ -97,8 +97,8 @@ export function NotesRow() {
           icon: "ChatCircle",
           onPress: async () => {
             try {
-              // The same way every other "Message" opens a chat: encrypted when both can, and
-              // marked as a one-to-one chat so its header, "Seen" and requests work.
+              // The same way every other "Message" opens a chat: marked as a one-to-one chat so
+              // its header, "Seen", requests and encryption work.
               router.push({
                 pathname: "/chat/[id]",
                 params: dmParams(await openDmWith(n.author.id), n.author.displayName),

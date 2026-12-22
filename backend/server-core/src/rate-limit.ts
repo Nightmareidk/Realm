@@ -91,6 +91,8 @@ export const Limits = {
   e2eeSend: { bucket: "e2ee:send:device", limit: 120, windowSeconds: 60 },
   e2eeCommit: { bucket: "e2ee:commit:device", limit: 60, windowSeconds: 3600 },
   e2eeReport: { bucket: "e2ee:report:user", limit: 20, windowSeconds: 3600 },
+  /** Turning encryption on or off in a chat: each change puts a line in it, so not too often. */
+  e2eeSwitch: { bucket: "e2ee:switch:user", limit: 20, windowSeconds: 3600 },
   ageCheck: { bucket: "auth:age:ip", limit: 20, windowSeconds: 3600 },
   usernameCheck: { bucket: "auth:username:ip", limit: 120, windowSeconds: 60 },
   // Spaces: generous for a friend group, tight against scripts.

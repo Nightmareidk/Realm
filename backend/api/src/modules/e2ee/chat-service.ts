@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import {
+  type Conversation,
   E2EE_LIMITS,
   type EncryptedEnvelope,
   type EncryptedGroupState,
@@ -61,12 +62,15 @@ export class E2eeChatService {
   }
 
   /** On for everyone, or while it's being tried out, only for the accounts trying it. */
-  private requireOn(auth: ResolvedSession) {
+  private offered(userId: bigint) {
     const { REALM_E2EE_DMS: mode, REALM_E2EE_TESTERS: testers } = this.deps.config;
-    if (mode === "on") return;
-    const id = auth.userId.toString();
-    if (mode === "testers" && testers.split(",").some((t) => t.trim() === id)) return;
-    throw notFound("Encrypted chats");
+    if (mode === "on") return true;
+    const id = userId.toString();
+    return mode === "testers" && testers.split(",").some((t) => t.trim() === id);
+  }
+
+  private requireOn(auth: ResolvedSession) {
+    if (!this.offered(auth.userId)) throw notFound("Encrypted chats");
   }
 
   private async enforce(rule: (typeof Limits)[keyof typeof Limits], key: string) {
@@ -74,11 +78,21 @@ export class E2eeChatService {
     if (!r.allowed) throw rateLimited(r.resetSeconds);
   }
 
-  /** The chat, if it's an encrypted one this person is in. */
-  private async chat(channelId: bigint, userId: bigint) {
+  /**
+   * The chat, if it's an encrypted one this person is in: an old separate encrypted chat, or a
+   * one-to-one chat with encryption turned on. `wasOn` also lets in a chat where it was on once
+   * and is off now (reporting a message sent while it was on).
+   */
+  private async chat(channelId: bigint, userId: bigint, wasOn = false) {
     const ctx = await roomAccess(this.db, channelId, userId);
-    if (ctx.channel.encryption !== "mls" || !ctx.recipients) throw notFound("Conversation");
-    return { channel: ctx.channel, recipients: ctx.recipients, permissions: ctx.permissions };
+    const { channel, recipients, permissions } = ctx;
+    if (!recipients) throw notFound("Conversation");
+    if (channel.encryption === "mls") return { channel, recipients, permissions };
+    if (channel.type !== "dm" || recipients.length !== 2) throw notFound("Conversation");
+    if (channel.e2eeOnBy === null && !(wasOn && channel.e2eeChangedAt)) {
+      throw conflict("E2EE_OFF", "Encryption is off in this chat.");
+    }
+    return { channel, recipients, permissions };
   }
 
   private canSend(permissions: bigint) {
@@ -164,6 +178,126 @@ export class E2eeChatService {
     if (!ready) throw conflict("NOT_SET_UP", "They haven't set up encrypted chats yet.");
     const conversation = await this.dms.open(auth.userId, { recipientIds: [recipientId] }, "mls");
     return this.state(auth, BigInt(conversation.id));
+  }
+
+  /**
+   * Turns encryption on or off in a one-to-one chat, for both people (0.1.8 and later). It stays
+   * the same chat: a line in it says who changed it. Turning it on starts the chat's keys over,
+   * so the phone that turned it on makes a fresh group. Old encrypted messages still waiting for
+   * a phone are kept, so it can still fetch them.
+   */
+  async setEncryption(
+    auth: ResolvedSession,
+    channelId: bigint,
+    on: boolean,
+  ): Promise<Conversation> {
+    // Turning it off is always allowed to the people in the chat, even after the test ends for
+    // them (REALM_E2EE_DMS set to off, or taken off the testers list). Otherwise the chat would
+    // stay locked with no way back to normal messages.
+    if (on) this.requireOn(auth);
+    await this.enforce(Limits.e2eeSwitch, auth.userId.toString());
+    const ctx = await roomAccess(this.db, channelId, auth.userId);
+    const { channel, recipients, permissions } = ctx;
+    if (
+      !recipients ||
+      channel.type !== "dm" ||
+      channel.encryption !== "none" ||
+      recipients.length !== 2
+    ) {
+      throw notFound("Conversation");
+    }
+    const other = recipients.find((r) => r !== auth.userId);
+    if (other === undefined) throw notFound("Conversation");
+    this.canSend(permissions);
+    // Already the way they asked: nothing changes, and no second line in the chat.
+    if (on === (channel.e2eeOnBy !== null)) return this.dms.one(channelId, auth.userId);
+
+    if (on) {
+      // Both people need it: otherwise the other person couldn't read or answer the chat.
+      if (!this.offered(other)) throw notFound("Encrypted chats");
+      await this.e2ee.approvedCaller(auth);
+      const [waiting] = await this.db
+        .select({ userId: channelRecipients.userId })
+        .from(channelRecipients)
+        .where(
+          and(eq(channelRecipients.channelId, channelId), isNotNull(channelRecipients.requestedAt)),
+        )
+        .limit(1);
+      if (waiting) {
+        throw conflict(
+          "DM_REQUEST_PENDING",
+          "You can turn on encryption once the message request is accepted.",
+        );
+      }
+      const [ready] = await this.db
+        .select({ id: devices.id })
+        .from(devices)
+        .where(and(eq(devices.userId, other), eq(devices.status, "approved")))
+        .limit(1);
+      if (!ready) {
+        throw conflict(
+          "NOT_SET_UP",
+          "They need to open the newest Realm app on their phone first.",
+        );
+      }
+    }
+
+    const changedAt = new Date();
+    const changed = await this.db.transaction(async (tx) => {
+      // Only if nobody changed it in the meantime, so two taps can't write two lines.
+      const done = await tx
+        .update(channels)
+        .set({ e2eeOnBy: on ? auth.userId : null, e2eeChangedAt: changedAt, updatedAt: changedAt })
+        .where(
+          and(
+            eq(channels.id, channelId),
+            on ? isNull(channels.e2eeOnBy) : isNotNull(channels.e2eeOnBy),
+          ),
+        )
+        .returning({ id: channels.id });
+      if (done.length === 0) return false;
+      if (on) await this.clearGroup(tx, channelId);
+      // Back in both lists if either had closed it, so the other person sees the change.
+      await tx
+        .update(channelRecipients)
+        .set({ closedAt: null })
+        .where(
+          and(eq(channelRecipients.channelId, channelId), isNotNull(channelRecipients.closedAt)),
+        );
+      return true;
+    });
+    if (changed) {
+      await this.dms.encryptionChanged(
+        { ...channel, e2eeOnBy: on ? auth.userId : null, e2eeChangedAt: changedAt },
+        auth.userId,
+        recipients,
+        on,
+      );
+    }
+    return this.dms.one(channelId, auth.userId);
+  }
+
+  /**
+   * Forgets a chat's old group: its devices, and welcomes and key changes nobody will need. The
+   * encrypted messages still waiting for a phone stay until that phone fetches them.
+   */
+  private async clearGroup(tx: Pick<Deps["db"], "select" | "delete">, channelId: bigint) {
+    await tx.delete(e2eeGroupDevices).where(eq(e2eeGroupDevices.channelId, channelId));
+    await tx.delete(e2eeGroups).where(eq(e2eeGroups.channelId, channelId));
+    const gone = await tx
+      .select({ id: e2eeMessages.id })
+      .from(e2eeMessages)
+      .where(
+        and(
+          eq(e2eeMessages.channelId, channelId),
+          inArray(e2eeMessages.kind, ["welcome", "commit"]),
+        ),
+      );
+    if (gone.length > 0) {
+      const ids = gone.map((g) => g.id);
+      await tx.delete(e2eeDeliveries).where(inArray(e2eeDeliveries.messageId, ids));
+      await tx.delete(e2eeMessages).where(inArray(e2eeMessages.id, ids));
+    }
   }
 
   async state(auth: ResolvedSession, channelId: bigint): Promise<EncryptedGroupState> {
@@ -271,7 +405,7 @@ export class E2eeChatService {
     this.requireOn(auth);
     const me = await this.e2ee.approvedCaller(auth);
     await this.enforce(Limits.e2eeSend, me.id.toString());
-    const { permissions, recipients } = await this.chat(channelId, auth.userId);
+    const { channel, permissions, recipients } = await this.chat(channelId, auth.userId);
     this.canSend(permissions);
     const to = await this.others(channelId, me.id, recipients);
 
@@ -280,6 +414,16 @@ export class E2eeChatService {
     const signature = this.sign(channelId, auth.userId.toString(), id.toString(), commitment);
     const createdAt = new Date();
     await this.db.transaction(async (tx) => {
+      // Someone may have just turned encryption off. Checked under a lock, so the switch waits.
+      // (The chat is locked before its group, the same order the switch uses.)
+      if (channel.encryption !== "mls") {
+        const [now] = await tx
+          .select({ by: channels.e2eeOnBy })
+          .from(channels)
+          .where(eq(channels.id, channelId))
+          .for("update");
+        if (!now?.by) throw conflict("E2EE_OFF", "Encryption is off in this chat.");
+      }
       // Locked so a key change can't slip in between the check and the insert.
       const [group] = await tx
         .select({ epoch: e2eeGroups.epoch })
@@ -434,7 +578,7 @@ export class E2eeChatService {
   ): Promise<void> {
     this.requireOn(auth);
     await this.enforce(Limits.e2eeReport, auth.userId.toString());
-    const { recipients } = await this.chat(channelId, auth.userId);
+    const { recipients } = await this.chat(channelId, auth.userId, true);
     const sender = BigInt(body.senderUserId);
     if (sender === auth.userId || !recipients.includes(sender)) {
       throw badRequest("BAD_REQUEST", "Report a message someone else sent in this chat.");
