@@ -81,21 +81,25 @@ export function PlatformsSection({ releases }: { releases: Release[] }) {
           </Link>
         </div>
         <ul className={styles.rows}>
-          {rows.map(([name, line, now]) => (
-            <li key={name} data-reveal className={styles.row}>
-              <div>
-                <b>{name}</b>
-                <span>{line}</span>
-              </div>
-              {name === "Web" ? (
-                <em className={cx(styles.tag, styles.tagNow)}>Available now</em>
-              ) : (
-                <Link href="/download" className={cx(styles.tag, now && styles.tagNow)}>
-                  {now ? "Download" : "Coming soon"}
-                </Link>
-              )}
-            </li>
-          ))}
+          {/* Apps that aren't out yet are left out; each appears once its release is live. */}
+          {rows.map(
+            ([name, line, now]) =>
+              now && (
+                <li key={name} data-reveal className={styles.row}>
+                  <div>
+                    <b>{name}</b>
+                    <span>{line}</span>
+                  </div>
+                  {name === "Web" ? (
+                    <em className={cx(styles.tag, styles.tagNow)}>Available now</em>
+                  ) : (
+                    <Link href="/download" className={cx(styles.tag, now && styles.tagNow)}>
+                      {now ? "Download" : "Coming soon"}
+                    </Link>
+                  )}
+                </li>
+              ),
+          )}
         </ul>
       </div>
     </section>

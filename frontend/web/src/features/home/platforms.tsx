@@ -36,8 +36,8 @@ function details(r: Release) {
 }
 
 /**
- * One honest row per platform, straight from `GET /v1/releases`: a download button when the app
- * is published, "Coming soon" until then. The browser row is always live.
+ * One row per published app, straight from `GET /v1/releases`, under the always-live browser row.
+ * An app that isn't out yet isn't listed at all; it appears here the day its release goes live.
  */
 export function PlatformRows({ releases }: { releases: Release[] }) {
   const byPlatform = new Map(releases.map((r) => [r.platform, r]));
@@ -58,6 +58,7 @@ export function PlatformRows({ releases }: { releases: Release[] }) {
       {APPS.map(({ platform, name, kind, Icon }) => {
         const release = byPlatform.get(platform);
         const live = isLive(release);
+        if (!live) return null;
         return (
           <li key={platform} data-reveal className={styles.row}>
             <span className={styles.rowIcon}>
