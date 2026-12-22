@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Logger } from "./logger";
-import { ResendMailer } from "./mailer";
+import { BrandedMailer, isUndeliverable, type Mail, ResendMailer } from "./mailer";
 
 const mail = { to: "Someone@Example.com", subject: "Your Realm code", text: "Code 123456" };
 
@@ -55,5 +55,20 @@ describe("ResendMailer", () => {
       "422",
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("BrandedMailer", () => {
+  it("never sends to a reserved .invalid address (the demo people)", async () => {
+    const sent: Mail[] = [];
+    const mailer = new BrandedMailer(
+      { send: async (m) => void sent.push(m) },
+      { origin: "https://tomyrealm.com", contact: "info@tomyrealm.com" },
+    );
+    await mailer.send({ to: "amara@demo.invalid", subject: "Hi", text: "Hi" });
+    await mailer.send({ to: "someone@example.com", subject: "Hi", text: "Hi" });
+    expect(sent.map((m) => m.to)).toEqual(["someone@example.com"]);
+    expect(isUndeliverable("X@Demo.Invalid ")).toBe(true);
+    expect(isUndeliverable("x@invalid.example.com")).toBe(false);
   });
 });

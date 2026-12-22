@@ -1,6 +1,7 @@
 import type { SoundUse } from "@realm/contracts";
 import { Image } from "expo-image";
-import { useEffect } from "react";
+import { useFocusEffect } from "expo-router";
+import { useCallback, useEffect } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, {
   cancelAnimation,
@@ -14,7 +15,7 @@ import Animated, {
 import { Icon } from "../icon";
 import { mediaSource, resolveUrl } from "../server";
 import { type NativeTheme, useStyles, useTheme } from "../theme";
-import { toggleFeedSound, toggleSound, usePlaying } from "./player";
+import { stopIfPlaying, toggleFeedSound, toggleSound, usePlaying } from "./player";
 
 /**
  * The music on a post, Story or Clip: tap to hear its part, tap again to stop. It's drawn in the
@@ -46,6 +47,14 @@ export function SoundChip({
   // A post's song may be playing by itself as you scroll (feed:) or because you tapped it.
   const feedKey = playKey.replace(/^post:/, "feed:");
   const on = autoPlaying ?? (now === playKey || now === feedKey);
+  // Leaving the screen (another tab, Search, Settings) stops this post's song. Songs you chose
+  // in Music keep playing; they have their own keys.
+  useFocusEffect(
+    useCallback(() => {
+      if (!playKey.startsWith("post:")) return;
+      return () => stopIfPlaying(feedKey, playKey);
+    }, [feedKey, playKey]),
+  );
   const style = t.style.posts;
   const ink = over ? "#ffffff" : style === "glow" && on ? t.colors.onAccent : t.colors.text;
   const label = `${sound.title} · ${sound.artist}`;

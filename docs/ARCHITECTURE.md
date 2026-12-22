@@ -221,7 +221,7 @@ In-house, following the well-trodden [Copenhagen Book](https://thecopenhagenbook
 - **Web**: cookie `realm_session`. **Native**: `Authorization: Bearer <token>`, stored in Keychain/Keystore.
 - **Lifetime**: 30 days, sliding (extended when < 15 days remain); revocable individually or "sign out everywhere else". Session lookups are cached in Redis for 60s; revocation purges the cache.
 - **Device list**: each session records platform, a human device name (parsed UA or native-provided), coarse location (country, from IP at creation), created/last-active timestamps. Phase 2 links sessions to E2EE **devices**.
-- **Email verification**: 6-digit code (works across devices) *and* a link; hashed, 15-minute expiry, 5 attempts.
+- **Email verification**: 4-digit code (works across devices) *and* a link; hashed, 15-minute expiry, 5 attempts.
 - **Password reset**: single-use, hashed token, 60-minute expiry; all other sessions revoked on reset.
 - **Age gate**: date of birth collected at signup; under-13s are refused (COPPA); regional minimums handled in Phase 2.
 - **Web app**: the browser calls the API same-origin through the web app (`/api/*` is rewritten to `REALM_API_URL`), so the cookie stays first-party and the API's Origin check applies. Signed-in pages are guarded twice: `src/proxy.ts` turns away requests with no session cookie (to `/login?next=…`, only ever a same-site path), and the `(app)` layout asks the API who's signed in (`getViewer`). That server-side check sends `X-Realm-Peek: 1`, so it never extends the session (it couldn't pass a renewed cookie on to the browser); the app frame's own browser request does. After signing in, up or out the web app does a full page load, so nothing cached from the other state carries over.

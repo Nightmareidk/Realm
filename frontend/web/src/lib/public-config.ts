@@ -53,3 +53,9 @@ export const DEMO =
  * Set it to the same value as the server's REALM_PASSWORD_SIGN_IN.
  */
 export const PASSWORDS_ON = process.env.NEXT_PUBLIC_PASSWORD_SIGN_IN !== "off";
+
+/**
+ * For the course, remove after it. "on" shows Realm Helper (the AI message helper) in the
+ * website's Messages. Built from the server's COURSE_DEMO_MODE, so one switch turns it off.
+ */
+export const COURSE_DEMO = process.env.NEXT_PUBLIC_COURSE_DEMO === "on";

@@ -1,7 +1,7 @@
 import type { ListeningFriend, Sound, SoundUse } from "@realm/contracts";
 import { createVideoPlayer, type VideoPlayer } from "expo-video";
 import { useSyncExternalStore } from "react";
-import { Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 import { api, mediaSource, resolveUrl } from "../server";
 
 /**
@@ -418,6 +418,20 @@ export function toggleFeedSound(u: SoundUse, postId: string, from: string) {
     playUse(u, `feed:${postId}`, from);
   }
 }
+
+/** Stop only if one of these keys is playing (a post's song, when its screen is left). */
+export function stopIfPlaying(...keys: string[]) {
+  if (now && keys.includes(now.key)) stopSound();
+}
+
+/** A song that belongs to a post, Story or Clip, not one chosen to listen to in Music. */
+const fromContent = (s: NowPlaying) => !s.queue && /^(feed|post|story|clip):/.test(s.key);
+
+// The app goes to the background or is closed: a post's song stops with it. Songs chosen in
+// Music keep playing (with the lock-screen controls), as in other music apps.
+AppState.addEventListener("change", (state) => {
+  if (state === "background" && now && fromContent(now)) stopSound();
+});
 
 /** Play or stop, for a music chip. */
 export function toggleSound(u: SoundUse, key: string, from: string | null = null) {

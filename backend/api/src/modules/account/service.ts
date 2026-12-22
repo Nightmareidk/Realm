@@ -382,7 +382,7 @@ export class AccountService {
    * "Deleted account" (messages they sent in group chats stay, under that name, as on Discord).
    * Safe to run on several servers at once: each account is claimed by one update.
    */
-  async sweepDeletions(now = new Date()) {
+  async sweepDeletions(now = new Date(), only?: readonly bigint[]) {
     const due = await this.db
       .select({ id: users.id })
       .from(users)
@@ -390,6 +390,8 @@ export class AccountService {
         and(
           inArray(users.status, ["deactivated", "suspended"]),
           lt(users.deletionScheduledAt, now),
+          // Just these accounts (the course's demo people), not everyone who is due.
+          only ? inArray(users.id, [...only]) : undefined,
         ),
       )
       .limit(50);

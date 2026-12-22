@@ -151,6 +151,15 @@ ${rule}
 }
 
 /**
+ * Addresses that can never get mail: the reserved `.invalid` names (RFC 2606). The course's
+ * demo people use them (`pnpm course-demo seed`), so no email is ever sent to them.
+ */
+export function isUndeliverable(to: string): boolean {
+  const domain = to.trim().toLowerCase().split("@").pop() ?? "";
+  return domain === "invalid" || domain.endsWith(".invalid");
+}
+
+/**
  * Dresses every email in Realm's design before it goes out: the HTML version, and a plain-text
  * version with the same footer. An email with no layout of its own is laid out from its text.
  */
@@ -161,6 +170,7 @@ export class BrandedMailer implements Mailer {
   ) {}
 
   async send(mail: Mail) {
+    if (isUndeliverable(mail.to)) return;
     const layout = mail.layout ?? layoutFromText(mail.subject, mail.text);
     await this.inner.send({
       to: mail.to,

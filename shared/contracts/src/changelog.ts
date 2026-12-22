@@ -22,6 +22,30 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.1.8",
+    date: "2026-12-22",
+    title: "Songs stop when you leave, and every code is 4 digits",
+    highlights: [
+      "A post's song stops when you go to another screen or leave the app.",
+      "The code that confirms your email now has 4 digits, like the sign-in code.",
+    ],
+    sections: [
+      {
+        heading: "Music",
+        items: [
+          "A song playing from a post stops when you open Search, Settings or another screen, and when Realm goes to the background or is closed.",
+          "Songs you choose in Music still keep playing while you look around, with the controls on your lock screen.",
+        ],
+      },
+      {
+        heading: "Your account",
+        items: [
+          "Every code we email you (signing in, confirming your email) now has 4 digits, and the app and website say so everywhere.",
+        ],
+      },
+    ],
+  },
+  {
     version: "0.1.7",
     date: "2026-12-16",
     title: "No passwords in the app",

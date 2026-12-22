@@ -19,7 +19,7 @@ import { type NativeTheme, useStyles, useTheme } from "@/theme";
 import { Field, Pill, TextLink } from "@/ui";
 
 /**
- * Confirm your email with the 6-digit code from the email (its link works too). It shows the
+ * Confirm your email with the 4-digit code from the email (its link works too). It shows the
  * address is yours, and lifts the spam limit on links that unconfirmed accounts have.
  */
 export default function VerifyEmail() {
@@ -39,8 +39,8 @@ export default function VerifyEmail() {
 
   async function confirm() {
     const digits = code.replace(/\D/g, "");
-    if (digits.length !== 6) {
-      setError("Enter the 6 digits from the email.");
+    if (digits.length !== 4) {
+      setError("Enter the 4 digits from the email.");
       return input.current?.focus();
     }
     setError(undefined);
@@ -93,7 +93,7 @@ export default function VerifyEmail() {
                 Confirm your email
               </Text>
               <Text style={s.lead}>
-                We sent a 6-digit code to {me.email}. Confirming shows the address is really yours,
+                We sent a 4-digit code to {me.email}. Confirming shows the address is really yours,
                 and lifts the limit new accounts have on sharing links.
               </Text>
               <View style={s.form}>
@@ -106,7 +106,7 @@ export default function VerifyEmail() {
                   keyboardType="number-pad"
                   autoComplete="one-time-code"
                   textContentType="oneTimeCode"
-                  maxLength={6}
+                  maxLength={4}
                   returnKeyType="go"
                   onSubmitEditing={confirm}
                   style={s.code}

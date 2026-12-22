@@ -16,6 +16,8 @@ import {
 } from "@/features/realtime/store";
 import { Avatar } from "@/features/spaces/person";
 import { cx } from "@/lib/cx";
+import { COURSE_DEMO } from "@/lib/public-config";
+import { HelperRow } from "./helper-chat";
 import { NotesRow } from "./notes";
 import { ConversationAvatar, previewLine, shortWhen } from "./parts";
 
@@ -25,7 +27,15 @@ type Filter = "all" | "unread" | "groups" | "requests";
  * The inbox: who's around (a row of faces you can tap to talk to), then your conversations,
  * pinned first, each with its newest line, when, and whether something's waiting for you.
  */
-export function Inbox({ activeId, onNew }: { activeId: string | null; onNew: () => void }) {
+export function Inbox({
+  activeId,
+  helperActive = false,
+  onNew,
+}: {
+  activeId: string | null;
+  helperActive?: boolean;
+  onNew: () => void;
+}) {
   const conversations = useRealm((s) => s.conversations);
   const loaded = useRealm((s) => s.conversationsLoaded);
   const reads = useRealm((s) => s.reads);
@@ -169,6 +179,12 @@ export function Inbox({ activeId, onNew }: { activeId: string | null; onNew: () 
       )}
 
       <nav aria-label="Conversations" className="mt-3 min-h-0 flex-1 md:overflow-y-auto">
+        {/* For the course, remove after it: Realm Helper pinned on top, as in the app. */}
+        {COURSE_DEMO && filter === "all" && !query && (
+          <div className="px-2 md:px-3">
+            <HelperRow active={helperActive} />
+          </div>
+        )}
         {!loaded ? (
           <p role="status" className="px-5 py-6 text-fg-soft">
             Loading your messages…

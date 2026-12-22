@@ -1,7 +1,7 @@
 {
   "cli": {
     "version": ">= 16.0.0",
-    "appVersionSource": "remote"
+    "appVersionSource": "local"
   },
   "build": {
     "development": {
@@ -31,7 +31,6 @@
     "production": {
       "node": "24.16.0",
       "pnpm": "12.6.0",
-      "autoIncrement": true,
       "environment": "production",
       "env": {
         "EXPO_PUBLIC_REALM_API_URL": "https://api.tomyrealm.com",

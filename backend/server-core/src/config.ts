@@ -76,6 +76,13 @@ const Env = z.object({
    */
   REALM_PASSWORD_SIGN_IN: z.enum(["on", "off"]).default("on"),
   /**
+   * For the course, remove after it. "on": the website gets the message helper (Realm Helper)
+   * and the demo seed (`pnpm course-demo seed`) may add its example Space. "off" (the default):
+   * the helper only answers the app, and the seed refuses to run. The website reads the same
+   * value as NEXT_PUBLIC_COURSE_DEMO.
+   */
+  COURSE_DEMO_MODE: z.enum(["on", "off"]).default("off"),
+  /**
    * Object storage for uploads, any S3-compatible service. Cloudflare R2:
    * S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com, S3_REGION=auto. Unset in
    * development: files go to REALM_LOCAL_MEDIA_DIR on this machine instead.

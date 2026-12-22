@@ -13,6 +13,8 @@ let ip = 0;
 
 beforeAll(async () => {
   t = await createTestApp();
+  // These tests call from the website, which has the helper while the course switch is on.
+  t.deps.config.COURSE_DEMO_MODE = "on";
 });
 afterAll(async () => {
   await t.close();
@@ -111,6 +113,34 @@ describe("the AI message helper", () => {
       expect((await call(undefined, "/report", { answer: "x", reason: "y" })).statusCode).toBe(401);
     } finally {
       t.deps.config.REALM_ALERT_EMAIL = undefined;
+    }
+  });
+
+  it("answers the website only while COURSE_DEMO_MODE is on; the app always", async () => {
+    const { cookie } = await signedIn();
+    const app = await t.app.inject({
+      method: "POST",
+      url: "/v1/auth/register",
+      headers: { "x-realm-client": "android/0.1.8" },
+      payload: newAccount(),
+      remoteAddress: `10.9.${Math.floor(++ip / 250)}.${ip % 250}`,
+    });
+    const token = app.json().token as string;
+    expect(token).toBeTypeOf("string");
+    fakeGroq("Hi!");
+    t.deps.config.COURSE_DEMO_MODE = "off";
+    try {
+      expect((await call(cookie, "/write", { message: "hi" })).statusCode).toBe(404);
+      expect((await call(cookie, "/report", { answer: "x", reason: "y" })).statusCode).toBe(404);
+      const fromApp = await t.app.inject({
+        method: "POST",
+        url: "/v1/helper/write",
+        headers: { authorization: `Bearer ${token}`, "x-realm-client": "android/0.1.8" },
+        payload: { message: "hi" },
+      });
+      expect(fromApp.statusCode).toBe(200);
+    } finally {
+      t.deps.config.COURSE_DEMO_MODE = "on";
     }
   });
 });

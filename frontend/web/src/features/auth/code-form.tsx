@@ -24,7 +24,7 @@ function useCooldown() {
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
 /**
- * The six-digit email code, typed or pasted (phones offer it from the email: one-time-code).
+ * The 4-digit email code, typed or pasted (phones offer it from the email: one-time-code).
  * Pasting keeps only the digits, whatever spaces the mail app adds. It checks itself as soon as
  * all six are in, and says so up front (WCAG 3.2.2). "Send a new code" waits a minute between
  * sends, with the countdown shown, not announced every second.
@@ -47,8 +47,8 @@ export function CodeForm({
 
   const submit = async (value: string) => {
     if (pending) return;
-    if (!/^\d{6}$/.test(value)) {
-      setError("Enter all 6 digits from the email.");
+    if (!/^\d{4}$/.test(value)) {
+      setError("Enter all 4 digits from the email.");
       input.current?.focus();
       return;
     }
@@ -114,11 +114,11 @@ export function CodeForm({
     <form noValidate onSubmit={onSubmit} className={cx(!compact && "space-y-4")}>
       <div className={cx(compact ? "flex flex-wrap items-center gap-2" : "")}>
         <label htmlFor="email-code" className={cx(compact ? "sr-only" : labelClass)}>
-          6-digit code
+          4-digit code
         </label>
         {!compact && (
           <p id="email-code-hint" className={hintClass}>
-            It checks itself when all 6 digits are in.
+            It checks itself when all 4 digits are in.
           </p>
         )}
         <input
@@ -128,17 +128,17 @@ export function CodeForm({
           inputMode="numeric"
           autoComplete="one-time-code"
           maxLength={12}
-          placeholder={compact ? "6-digit code" : undefined}
+          placeholder={compact ? "4-digit code" : undefined}
           value={code}
           aria-invalid={error ? true : undefined}
           aria-describedby={
             cx(!compact && "email-code-hint", error && "email-code-error") || undefined
           }
           onChange={(e) => {
-            const digits = e.target.value.replace(/\D/g, "").slice(0, 6);
+            const digits = e.target.value.replace(/\D/g, "").slice(0, 4);
             setCode(digits);
             if (error) setError("");
-            if (digits.length === 6) void submit(digits);
+            if (digits.length === 4) void submit(digits);
           }}
           className={cx(
             "block rounded-input border-[1.5px] border-line-strong bg-base/70 text-fg tabular placeholder:tracking-normal placeholder:text-fg-muted",

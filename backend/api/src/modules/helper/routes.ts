@@ -83,6 +83,14 @@ async function askModel(deps: Deps, message: string): Promise<string> {
 export const helperRoutes =
   (deps: Deps): FastifyPluginAsyncZod =>
   async (app) => {
+    // For the course, remove after it: the website (signed in with its cookie) gets the helper
+    // only while COURSE_DEMO_MODE is on. The app (its own token) always does.
+    app.addHook("preHandler", async (req) => {
+      if (deps.config.COURSE_DEMO_MODE !== "on" && req.authVia === "cookie") {
+        throw new AppError(404, "NOT_FOUND", "Not found");
+      }
+    });
+
     app.post(
       "/write",
       // Quiet: no request lines for what people ask.

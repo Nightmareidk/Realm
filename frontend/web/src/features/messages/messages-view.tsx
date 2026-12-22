@@ -6,14 +6,22 @@ import { useEffect, useState } from "react";
 import { pill } from "@/components/pill";
 import { cx } from "@/lib/cx";
 import { ConversationView } from "./conversation-view";
+import { HelperChat } from "./helper-chat";
 import { Inbox } from "./inbox";
 import { NewMessageDialog } from "./new-message";
 
 /**
  * Messages: the inbox beside the open conversation (desktop), or one then the other (phones).
- * `?new=1` opens the new-message sheet.
+ * `?new=1` opens the new-message sheet. `helper` opens Realm Helper (for the course, remove
+ * after it) in the conversation's place.
  */
-export function MessagesView({ id = null }: { id?: string | null }) {
+export function MessagesView({
+  id = null,
+  helper = false,
+}: {
+  id?: string | null;
+  helper?: boolean;
+}) {
   const [composing, setComposing] = useState(false);
   const params = useSearchParams();
   useEffect(() => {
@@ -27,16 +35,18 @@ export function MessagesView({ id = null }: { id?: string | null }) {
         aria-label="Your conversations"
         className={cx(
           "w-full flex-col lg:w-[22rem] lg:shrink-0 lg:border-r lg:border-line xl:w-[23.5rem]",
-          id ? "hidden lg:flex" : "flex",
+          id || helper ? "hidden lg:flex" : "flex",
         )}
       >
-        <Inbox activeId={id} onNew={() => setComposing(true)} />
+        <Inbox activeId={id} helperActive={helper} onNew={() => setComposing(true)} />
       </aside>
       <section
         aria-label="Conversation"
-        className={cx("min-w-0 flex-1 flex-col", id ? "flex" : "hidden lg:flex")}
+        className={cx("min-w-0 flex-1 flex-col", id || helper ? "flex" : "hidden lg:flex")}
       >
-        {id ? (
+        {helper ? (
+          <HelperChat />
+        ) : id ? (
           <ConversationView key={id} id={id} />
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center px-8 text-center">

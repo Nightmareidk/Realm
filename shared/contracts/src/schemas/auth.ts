@@ -142,7 +142,7 @@ export const AuthResult = z
 export type AuthResult = z.infer<typeof AuthResult>;
 
 export const VerifyEmailBody = z.union([
-  z.object({ code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code") }),
+  z.object({ code: z.string().regex(/^\d{4}$/, "Enter the 4-digit code") }),
   z.object({ token: z.string().min(20).max(200) }),
 ]);
 export type VerifyEmailBody = z.infer<typeof VerifyEmailBody>;

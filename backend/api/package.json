@@ -10,7 +10,8 @@
     "start": "node dist/server.js",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "emergency": "tsx --env-file-if-exists=../../.env src/emergency.ts"
+    "emergency": "tsx --env-file-if-exists=../../.env src/emergency.ts",
+    "course-demo": "tsx --env-file-if-exists=../../.env src/course-demo-cli.ts"
   },
   "dependencies": {
     "@fastify/cookie": "11.1.2",

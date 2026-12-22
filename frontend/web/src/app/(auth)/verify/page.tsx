@@ -26,7 +26,7 @@ export default async function VerifyPage({ searchParams }: PageProps<"/verify">)
     card = (
       <AuthCard
         title="Verify your email."
-        lead="Open the link in the email we sent you, or sign in and enter the 6-digit code from it."
+        lead="Open the link in the email we sent you, or sign in and enter the 4-digit code from it."
       >
         <Link href="/login?next=/verify" className={pill("action", "lg", "w-full")}>
           Sign in
@@ -47,7 +47,7 @@ export default async function VerifyPage({ searchParams }: PageProps<"/verify">)
         title="Check your email."
         lead={
           <>
-            We sent a 6-digit code to <strong className="break-all text-fg">{viewer.email}</strong>.
+            We sent a 4-digit code to <strong className="break-all text-fg">{viewer.email}</strong>.
             It works for 15 minutes.
           </>
         }

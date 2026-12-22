@@ -140,7 +140,7 @@ export default function Home() {
           <Icon name="EnvelopeSimple" size={22} color={t.colors.text} />
           <View style={s.confirmText}>
             <Text style={s.confirmTitle}>Confirm your email</Text>
-            <Text style={s.confirmLine}>Use the 6-digit code we sent. It takes a moment.</Text>
+            <Text style={s.confirmLine}>Use the 4-digit code we sent. It takes a moment.</Text>
           </View>
           <Icon name="CaretRight" size={18} color={t.colors.textSoft} />
         </Pressable>

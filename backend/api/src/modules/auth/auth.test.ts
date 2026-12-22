@@ -36,7 +36,7 @@ async function register(account = newAccount(), remoteAddress = nextIp()) {
 
 function codeFrom(email: string): string {
   const mail = t.mailer.last(email);
-  const code = mail?.text.match(/^(\d{6})$/m)?.[1];
+  const code = mail?.text.match(/^(\d{4})$/m)?.[1];
   if (!code) throw new Error(`no verification code mailed to ${email}`);
   return code;
 }
@@ -495,13 +495,13 @@ describe("login & sessions", () => {
 });
 
 describe("email verification", () => {
-  it("verifies with the mailed 6-digit code", async () => {
+  it("verifies with the mailed 4-digit code", async () => {
     const { account, cookie } = await register();
     const bad = await t.app.inject({
       method: "POST",
       url: "/v1/auth/email/verify",
       headers: browser(cookie),
-      payload: { code: "000000" === codeFrom(account.email) ? "111111" : "000000" },
+      payload: { code: codeFrom(account.email) === "0000" ? "1111" : "0000" },
     });
     expect(bad.json().error.code).toBe("INVALID_CODE");
 
@@ -530,7 +530,7 @@ describe("email verification", () => {
   it("locks a code after too many wrong attempts", async () => {
     const { account, cookie } = await register();
     const real = codeFrom(account.email);
-    const wrong = real === "123456" ? "654321" : "123456";
+    const wrong = real === "1234" ? "4321" : "1234";
     for (let i = 0; i < 5; i++) {
       await t.app.inject({
         method: "POST",

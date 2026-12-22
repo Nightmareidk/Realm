@@ -46,7 +46,9 @@ const VERIFICATION_TTL_MS = 15 * 60 * 1000;
 const VERIFICATION_MAX_ATTEMPTS = 5;
 const RESET_TTL_MS = 60 * 60 * 1000;
 const LOGIN_CODE_TTL_SECONDS = 10 * 60;
-const LOGIN_CODE_DIGITS = 4;
+/** Every code Realm emails (sign-in, confirming the email) has 4 digits. */
+const EMAIL_CODE_DIGITS = 4;
+const LOGIN_CODE_DIGITS = EMAIL_CODE_DIGITS;
 /** Few wrong tries per code, since 4 digits are quick to type and so quicker to guess. */
 const LOGIN_CODE_MAX_ATTEMPTS = 3;
 
@@ -146,7 +148,7 @@ export class AuthService {
     // No password given (password sign-in is off): a random one nobody knows. If passwords come
     // back, "Forgot your password?" sets a real one.
     const passwordHash = await hashPassword(body.password ?? randomToken());
-    const code = randomNumericCode();
+    const code = randomNumericCode(EMAIL_CODE_DIGITS);
     const verifyToken = randomToken();
     const userId = this.deps.ids.next();
 
@@ -513,7 +515,7 @@ export class AuthService {
     const user = await this.getUser(userId);
     if (user.emailVerifiedAt) return;
 
-    const code = randomNumericCode();
+    const code = randomNumericCode(EMAIL_CODE_DIGITS);
     const token = randomToken();
     await this.deps.db.transaction(async (tx) => {
       await tx
