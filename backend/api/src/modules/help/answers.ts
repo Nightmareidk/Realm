@@ -97,6 +97,13 @@ const ENTRIES: Entry[] = [
     next: ["How do I block someone?"],
   },
   {
+    keys: ["feedback", "send feedback", "contact", "contact realm", "child safety", "bug", "idea"],
+    answer:
+      "Open Settings, then Send feedback. Pick child safety, a problem or an idea, and write your message. It goes to the people running Realm. If a child is in danger, call your local emergency number first.",
+    link: link("Send feedback", "/settings/feedback", "/feedback"),
+    next: ["How do I report something?"],
+  },
+  {
     keys: ["password", "change password", "forgot password", "reset password", "forgot"],
     answer:
       "To change it, go to Settings, then Password. If you forgot it, press Forgot password on the sign-in page and we'll email you a link.",

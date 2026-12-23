@@ -33,6 +33,7 @@ const {
   comments,
   messages,
   reports,
+  feedback,
   follows,
   verificationRequests,
   reservedHandles,
@@ -89,7 +90,7 @@ export class AdminService {
     return target;
   }
 
-  private async log(
+  async log(
     actorId: bigint,
     action: string,
     targetType: string,
@@ -117,6 +118,7 @@ export class AdminService {
         newToday: sql<number>`(select count(*)::int from ${users} where ${users.createdAt} > now() - interval '1 day')`,
         posts: sql<number>`(select count(*)::int from ${posts} where ${posts.deletedAt} is null)`,
         openReports: sql<number>`(select count(*)::int from ${reports} where ${reports.status} = 'open' and ${reports.communityId} is null)`,
+        openFeedback: sql<number>`(select count(*)::int from ${feedback} where ${feedback.handledAt} is null)`,
         pendingVerifications: sql<number>`(select count(*)::int from ${verificationRequests} where ${verificationRequests.status} = 'pending')`,
         suspended: sql<number>`(select count(*)::int from ${users} where ${users.status} = 'suspended')`,
         pendingAppeals: sql<number>`(select count(*)::int from ${accountActions} where ${accountActions.appealStatus} = 'pending')`,
@@ -140,6 +142,7 @@ export class AdminService {
       newToday: 0,
       posts: 0,
       openReports: 0,
+      openFeedback: 0,
       pendingVerifications: 0,
       suspended: 0,
       pendingAppeals: 0,

@@ -16,7 +16,7 @@ export default function ChildSafetyPage() {
   return (
     <DocPage
       title="Child safety"
-      lead="Realm's standards against child sexual abuse and exploitation. They apply everywhere in Realm: the Android app and tomyrealm.com. Last updated 21 November 2026."
+      lead="Realm's standards against child sexual abuse and exploitation. They apply everywhere in Realm: the Android app and tomyrealm.com. Last updated 23 December 2026."
     >
       <h2>Zero tolerance</h2>
       <p>
@@ -54,6 +54,11 @@ export default function ChildSafetyPage() {
           <strong>In Realm:</strong> use Report on the post, comment, message or profile and pick
           "Sexual content involving someone under 18". These reports go straight to the people
           running Realm, not to a Space's moderators.
+        </li>
+        <li>
+          <strong>Feedback in Realm:</strong> open Settings, then <em>Send feedback</em>, and pick
+          "Child safety concern". You don't have to leave the app, and it goes straight to the
+          people running Realm.
         </li>
         <li>
           <strong>By email:</strong> write to <a href={`mailto:${CONTACT}`}>{CONTACT}</a> with

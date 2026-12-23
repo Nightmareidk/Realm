@@ -2,7 +2,7 @@ import { z } from "zod";
 import { Snowflake } from "../ids";
 import { IsoDateTime } from "./common";
 import { Sound } from "./music";
-import { ReportReason } from "./safety";
+import { FeedbackKind, ReportReason } from "./safety";
 import { StaffRole, Username, UserSummary, VerifiedKind } from "./users";
 
 /**
@@ -66,6 +66,7 @@ export const AdminOverview = z
     newToday: z.number().int(),
     posts: z.number().int(),
     openReports: z.number().int(),
+    openFeedback: z.number().int(),
     pendingVerifications: z.number().int(),
     suspended: z.number().int(),
     pendingAppeals: z.number().int(),
@@ -303,6 +304,25 @@ export type AdminReport = z.infer<typeof AdminReport>;
 export const AdminReportList = z
   .object({ items: z.array(AdminReport) })
   .meta({ id: "AdminReportList" });
+
+/** Feedback people sent from Settings, for staff to read. */
+export const AdminFeedback = z
+  .object({
+    id: Snowflake,
+    user: UserSummary,
+    kind: FeedbackKind,
+    message: z.string(),
+    /** Where it was sent from ("android/0.1.9"), when known. */
+    client: z.string().nullable(),
+    done: z.boolean(),
+    createdAt: IsoDateTime,
+  })
+  .meta({ id: "AdminFeedback" });
+export type AdminFeedback = z.infer<typeof AdminFeedback>;
+
+export const AdminFeedbackList = z
+  .object({ items: z.array(AdminFeedback) })
+  .meta({ id: "AdminFeedbackList" });
 
 export const ReportDecision = z
   .object({

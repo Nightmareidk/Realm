@@ -47,6 +47,7 @@ const {
   comments,
   stories,
   notes,
+  feedback,
   follows,
   relationships,
   closeFriends,
@@ -486,6 +487,10 @@ export class AccountService {
         .set({ deletedAt: now })
         .where(and(eq(stories.authorId, userId), isNull(stories.deletedAt)));
       await tx.delete(notes).where(eq(notes.userId, userId));
+      // Child safety concerns stay, like reports do; everything else they wrote to Realm goes.
+      await tx
+        .delete(feedback)
+        .where(and(eq(feedback.userId, userId), ne(feedback.kind, "child_safety")));
       // Encrypted chats: nobody can add their devices any more, and their key is retired.
       await tx
         .delete(keyPackages)
@@ -629,6 +634,10 @@ export class AccountService {
       .from(messages)
       .where(and(eq(messages.authorId, userId), alive()))
       .limit(50_000);
+    const myFeedback = await this.db
+      .select({ about: feedback.kind, text: feedback.message, sentAt: feedback.createdAt })
+      .from(feedback)
+      .where(eq(feedback.userId, userId));
     const str = (v: unknown): unknown =>
       typeof v === "bigint"
         ? v.toString()
@@ -663,6 +672,7 @@ export class AccountService {
       saved: mySaves,
       collections: myCollections,
       messages: myMessages,
+      feedback: myFeedback,
     }) as Record<string, unknown>;
   }
 }

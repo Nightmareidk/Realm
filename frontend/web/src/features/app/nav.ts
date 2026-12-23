@@ -54,6 +54,7 @@ export const SETTINGS: {
     group: "Help",
     items: [
       { href: "/settings/changelog", label: "What's new" },
+      { href: "/settings/feedback", label: "Send feedback" },
       // Temporary (course project): remove with features/settings/help-chat.tsx.
       { href: "/settings/help", label: "Ask Realm" },
     ],

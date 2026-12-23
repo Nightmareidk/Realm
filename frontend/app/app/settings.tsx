@@ -331,6 +331,12 @@ export default function Settings() {
             setTimeout(() => tour.start(), 400);
           }}
         />
+        <NavRow
+          icon="Megaphone"
+          title="Send feedback"
+          line="Child safety, a problem or an idea"
+          onPress={() => router.push("/feedback")}
+        />
         {/* Temporary (course project): the small help chat. Remove with app/help.tsx. */}
         <NavRow
           icon="Sparkle"
@@ -351,6 +357,12 @@ export default function Settings() {
           title="Terms"
           line="The rules for using Realm"
           onPress={() => openPrivacy("/terms")}
+        />
+        <NavRow
+          icon="ShieldCheck"
+          title="Child safety standards"
+          line="What Realm never allows, and who to contact"
+          onPress={() => openPrivacy("/child-safety")}
         />
 
         <View style={s.signOut}>

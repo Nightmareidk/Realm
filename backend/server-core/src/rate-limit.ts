@@ -109,6 +109,8 @@ export const Limits = {
   newAccountLinks: { bucket: "chat:links:new", limit: 3, windowSeconds: 600 },
   upload: { bucket: "media:upload:user", limit: 60, windowSeconds: 3600 },
   report: { bucket: "safety:report:user", limit: 20, windowSeconds: 3600 },
+  /** Feedback from Settings: 20 a day. */
+  feedback: { bucket: "safety:feedback:user", limit: 20, windowSeconds: 86_400 },
   modAction: { bucket: "safety:mod:user", limit: 60, windowSeconds: 600 },
   voiceJoin: { bucket: "voice:join:user", limit: 30, windowSeconds: 600 },
   pushToken: { bucket: "push:token:user", limit: 20, windowSeconds: 3600 },

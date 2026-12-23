@@ -46,6 +46,21 @@ export const ReportReceipt = z
   .meta({ id: "ReportReceipt" });
 export type ReportReceipt = z.infer<typeof ReportReceipt>;
 
+/** Feedback sent from inside Realm (Settings, Send feedback): what it's about. */
+export const FeedbackKind = z.enum(["child_safety", "problem", "idea", "other"]);
+export type FeedbackKind = z.infer<typeof FeedbackKind>;
+
+export const FeedbackBody = z
+  .object({
+    kind: FeedbackKind,
+    message: z.string().trim().min(5, "Write a few words about it").max(2000),
+  })
+  .meta({ id: "FeedbackBody" });
+export type FeedbackBody = z.infer<typeof FeedbackBody>;
+
+export const FeedbackReceipt = z.object({ id: Snowflake }).meta({ id: "FeedbackReceipt" });
+export type FeedbackReceipt = z.infer<typeof FeedbackReceipt>;
+
 /** One reported thing in a Space's queue: all its reports folded together. Reporters stay private. */
 export const ReportedItem = z
   .object({

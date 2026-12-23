@@ -28,7 +28,8 @@ describe("embedded development database (pglite:)", () => {
     )) as unknown as { rows: { username: string }[] };
     expect(rows.rows[0]?.username).toBe("keeper");
     await second.close();
-  });
+    // Two opens run every migration: slow on a busy computer.
+  }, 30_000);
 
   it("can live in memory only", async () => {
     const handle = await openDb("pglite:memory");

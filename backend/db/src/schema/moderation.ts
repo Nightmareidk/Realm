@@ -54,6 +54,30 @@ export const reports = pgTable(
   ],
 );
 
+export const feedbackKind = pgEnum("feedback_kind", ["child_safety", "problem", "idea", "other"]);
+
+/** What people send Realm from Settings, Send feedback. Child safety first in the staff list. */
+export const feedback = pgTable(
+  "feedback",
+  {
+    id: id().primaryKey(),
+    userId: id()
+      .notNull()
+      .references(() => users.id),
+    kind: feedbackKind().notNull(),
+    message: text().notNull(),
+    /** The app or website version it came from. */
+    client: text(),
+    handledBy: id(),
+    handledAt: tstz(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("feedback_queue_idx").on(t.handledAt, t.id.desc()),
+    index("feedback_user_idx").on(t.userId),
+  ],
+);
+
 /** Append-only community moderation log. */
 export const auditLog = pgTable(
   "audit_log",

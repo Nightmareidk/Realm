@@ -23,6 +23,7 @@ export function Overview({
   const queue = (
     [
       ["reports", "moderator", data.openReports, "report to look at", "reports to look at"],
+      ["feedback", "moderator", data.openFeedback, "message to read", "messages to read"],
       ["appeals", "admin", data.pendingAppeals, "appeal to answer", "appeals to answer"],
       [
         "verification",

@@ -22,6 +22,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.1.9",
+    date: "2026-12-23",
+    title: "Send feedback without leaving Realm",
+    highlights: [
+      "Write to us from Settings: a child safety concern, a problem or an idea.",
+      "Child safety concerns go to the top of our list.",
+    ],
+    sections: [
+      {
+        heading: "Safety and feedback",
+        items: [
+          "Settings has a new Send feedback page, in the app and on the website. Pick what it's about, write your message and send it.",
+          "Our child safety standards are now linked in the app's Settings, under About.",
+        ],
+      },
+    ],
+  },
+  {
     version: "0.1.8",
     date: "2026-12-22",
     title: "Songs stop when you leave, and every code is 4 digits",

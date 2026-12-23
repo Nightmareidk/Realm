@@ -73,6 +73,11 @@ export default function PrivacyPage() {
           service sees it, and your questions aren&apos;t saved.
         </li>
         <li>
+          <strong>Feedback:</strong> what you write in <em>Send feedback</em>, with your account
+          name and app version, so we can read it and act on it. It goes when your account is
+          deleted, except child safety concerns, which we keep to protect people.
+        </li>
+        <li>
           <strong>Location:</strong> Realm never tracks where you are.{" "}
           <Link href="#location">More below.</Link>
         </li>

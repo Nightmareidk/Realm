@@ -29,6 +29,7 @@ import { musicRoutes, soundRoutes, storyRoutes } from "./modules/music/routes";
 import { MusicService } from "./modules/music/service";
 import { placeRoutes } from "./modules/places/routes";
 import { releaseRoutes } from "./modules/releases/routes";
+import { feedbackRoutes } from "./modules/safety/feedback";
 import { meSafetyRoutes, moderationRoutes, reportRoutes } from "./modules/safety/routes";
 import { SafetyService } from "./modules/safety/service";
 import { CircleService } from "./modules/social/circle";
@@ -120,6 +121,7 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
       await v1.register(mediaRoutes(deps), { prefix: "/media" });
       const safety = new SafetyService(deps);
       await v1.register(reportRoutes(deps, safety), { prefix: "/reports" });
+      await v1.register(feedbackRoutes(deps), { prefix: "/feedback" });
       await v1.register(moderationRoutes(deps, safety), { prefix: "/communities" });
       await v1.register(meSafetyRoutes(deps, safety), { prefix: "/users" });
       await v1.register(releaseRoutes(deps), { prefix: "/releases" });

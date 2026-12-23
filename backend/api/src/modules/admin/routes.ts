@@ -1,6 +1,7 @@
 import {
   AccountBanBody,
   AdminAppealList,
+  AdminFeedbackList,
   AdminOverview,
   AdminReportList,
   AdminTrack,
@@ -34,6 +35,7 @@ import { AppError, notFound } from "../../lib/errors";
 import { authOf, requireAuth } from "../../plugins/context";
 import { enforceLimit } from "../../plugins/security";
 import { AccountService } from "../account/service";
+import { FeedbackService } from "../safety/feedback";
 import { AdminService, RANK } from "./service";
 import { TracksService } from "./tracks";
 
@@ -372,6 +374,31 @@ export const adminRoutes =
       async (req, reply) => {
         await limited(req);
         await admin.decideReport(...who(req), req.body);
+        return reply.status(204).send();
+      },
+    );
+
+    // Feedback from Settings
+    const feedback = new FeedbackService(deps);
+    app.get(
+      "/feedback",
+      {
+        preHandler: staff("moderator"),
+        schema: {
+          querystring: z.object({ status: z.enum(["open", "done"]).default("open") }),
+          response: { 200: AdminFeedbackList },
+        },
+      },
+      async (req) => ({ items: await feedback.list(req.query.status === "done") }),
+    );
+    app.post(
+      "/feedback/:id/done",
+      { preHandler: staff("moderator"), schema: { params: Id } },
+      async (req, reply) => {
+        await limited(req);
+        const id = BigInt(req.params.id);
+        if (!(await feedback.finish(authOf(req).userId, id))) throw notFound("Feedback");
+        await admin.log(authOf(req).userId, "feedback.done", "feedback", req.params.id, {}, null);
         return reply.status(204).send();
       },
     );

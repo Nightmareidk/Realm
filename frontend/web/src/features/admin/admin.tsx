@@ -9,6 +9,7 @@ import { ApiError, api } from "@/lib/api";
 import { cx } from "@/lib/cx";
 import { Accounts } from "./accounts";
 import { Appeals, Reports } from "./cases";
+import { Feedback } from "./feedback";
 import { Names, Record, Verification } from "./keeping";
 import { Overview } from "./overview";
 import { message, RANK, ROLES, Waiting } from "./shared";
@@ -17,6 +18,7 @@ import { Tracks } from "./tracks";
 export type Tab =
   | "overview"
   | "reports"
+  | "feedback"
   | "appeals"
   | "accounts"
   | "verification"
@@ -27,6 +29,7 @@ export type Tab =
 const TABS: { id: Tab; label: string; min: StaffRole }[] = [
   { id: "overview", label: "Overview", min: "support" },
   { id: "reports", label: "Reports", min: "moderator" },
+  { id: "feedback", label: "Feedback", min: "moderator" },
   { id: "appeals", label: "Appeals", min: "admin" },
   { id: "accounts", label: "Accounts", min: "support" },
   { id: "verification", label: "Verification", min: "admin" },
@@ -109,6 +112,7 @@ export function AdminHome() {
   const shown = tabs.some((t) => t.id === tab) ? tab : "overview";
   const counts: Partial<Record<Tab, number>> = {
     reports: overview?.openReports,
+    feedback: overview?.openFeedback,
     appeals: overview?.pendingAppeals,
     verification: overview?.pendingVerifications,
   };
@@ -170,6 +174,7 @@ export function AdminHome() {
         )}
         {shown === "accounts" && <Accounts role={role} onDone={done} />}
         {shown === "reports" && <Reports role={role} onDone={done} />}
+        {shown === "feedback" && <Feedback role={role} onDone={done} />}
         {shown === "appeals" && <Appeals onDone={done} />}
         {shown === "verification" && <Verification onDone={done} />}
         {shown === "names" && <Names onDone={setToast} />}
